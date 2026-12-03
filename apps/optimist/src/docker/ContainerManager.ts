@@ -38,7 +38,6 @@ const PREFIX: Record<NetworkType, string> = {
   WorldChain: "world",
   Etherlink: "tez",
   Hemi: "hemi",
-  Lisk: "lisk",
   Plasma: "plasma",
   Somnia: "somnia",
 };
