@@ -11,3 +11,5 @@ allowBuilds:
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - "@gearbox-protocol/*"
+overrides:
+  "ws@>=8.0.0 <8.23.0": ^8.23.1
