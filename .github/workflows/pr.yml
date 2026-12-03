@@ -62,5 +62,6 @@ jobs:
 
       - name: Perform checks
         run: |
+          pnpm build
           pnpm typecheck:ci
           pnpm check:ci
