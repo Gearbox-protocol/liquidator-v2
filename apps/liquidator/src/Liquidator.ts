@@ -73,7 +73,11 @@ export default class Liquidator {
   async #stop(signal: string): Promise<void> {
     this.log.info(`stopping on ${signal}`);
     this.log.info("terminating");
-    await Promise.allSettled([this.healthChecker.stop(), this.scanner.stop()]);
+    await Promise.allSettled([
+      this.healthChecker.stop(),
+      this.scanner.stop(),
+      this.client.stop(),
+    ]);
     this.log.info(`stopped by ${signal}`);
     if (this.#staleBlockInterval) {
       clearInterval(this.#staleBlockInterval);

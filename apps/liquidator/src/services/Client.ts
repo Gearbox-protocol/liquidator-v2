@@ -54,6 +54,8 @@ const GAS_X = 5000n;
 const MAX_FEE_MULTIPLIER = 2n;
 const PRIORITY_FEE_MULTIPLIER = 10n;
 
+const BALANCE_CHECK_INTERVAL = 60 * 60 * 1000;
+
 @DI.Injectable(DI.Client)
 export default class Client {
   @DI.Inject(DI.Config)
@@ -79,6 +81,8 @@ export default class Client {
   #balance?: HealthStatusValue<bigint>;
 
   #gasFees: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
+
+  #balanceInterval?: NodeJS.Timeout;
 
   public async launch(): Promise<void> {
     const { chainId, network, optimistic, pollingInterval } = this.config;
@@ -124,7 +128,17 @@ export default class Client {
     if (this.config.optimistic) {
       this.#gasFees = await this.pub.estimateFeesPerGas();
       this.logger.debug(this.#gasFees, "optimistic gas fees");
+    } else {
+      this.#balanceInterval = setInterval(() => {
+        this.#checkBalance().catch(e => {
+          this.logger.warn(e, "periodic balance check failed");
+        });
+      }, BALANCE_CHECK_INTERVAL);
     }
+  }
+
+  public async stop(): Promise<void> {
+    clearInterval(this.#balanceInterval);
   }
 
   async #resolveAccount(): Promise<Account> {
