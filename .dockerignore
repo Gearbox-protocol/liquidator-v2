@@ -2,8 +2,13 @@
 .git
 .husky
 .vscode
+.cursor
 **/build
 **/node_modules
 **/dist
-*.log
-.env
+**/*.log
+**/.env*
+**/*.local.toml
+**/.DS_Store
+tmp
+output
