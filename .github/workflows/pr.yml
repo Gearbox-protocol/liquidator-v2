@@ -65,3 +65,10 @@ jobs:
           pnpm build
           pnpm typecheck:ci
           pnpm check:ci
+
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          config: .hadolint.yaml
+
+      - name: Check Dockerfile
+        run: docker build --check .

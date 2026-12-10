@@ -69,6 +69,13 @@ jobs:
           pnpm check:ci
           pnpm test --passWithNoTests
 
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          config: .hadolint.yaml
+
+      - name: Check Dockerfile
+        run: docker build --check .
+
   release:
     needs: [audit, zizmor, verify]
     runs-on: ubuntu-26.04

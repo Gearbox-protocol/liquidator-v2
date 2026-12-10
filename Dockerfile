@@ -1,3 +1,5 @@
+# check=error=true
+
 # ---- shared: install the whole workspace once ----
 # Built on the native build platform: the workspace install and esbuild bundle
 # are arch-independent, so we avoid emulating this heavy step under QEMU.
@@ -57,7 +59,7 @@ RUN mkdir -p /app/node_modules/@homebridge \
        /app/node_modules/@homebridge/node-pty-prebuilt-multiarch
 
 # ---- liquidator: final image ----
-FROM gcr.io/distroless/nodejs24-debian13 AS liquidator
+FROM gcr.io/distroless/nodejs24-debian13@sha256:51e7a46572a894c9c7be64145d557fc3f9ae167d52b86aa9dcf8daea99d06e55 AS liquidator
 ARG PACKAGE_VERSION
 ENV PACKAGE_VERSION=${PACKAGE_VERSION:-dev}
 LABEL org.opencontainers.image.version="${PACKAGE_VERSION}"
@@ -75,7 +77,7 @@ ENV PATH="/app:${PATH}"
 ENTRYPOINT ["/nodejs/bin/node", "--enable-source-maps", "/app/index.mjs"]
 
 # ---- optimist: final image (esbuild output is fully bundled) ----
-FROM gcr.io/distroless/nodejs24-debian13 AS optimist
+FROM gcr.io/distroless/nodejs24-debian13@sha256:51e7a46572a894c9c7be64145d557fc3f9ae167d52b86aa9dcf8daea99d06e55 AS optimist
 ARG OPTIMIST_VERSION
 ARG OPTIMIST_TAG
 ENV NODE_ENV=production
