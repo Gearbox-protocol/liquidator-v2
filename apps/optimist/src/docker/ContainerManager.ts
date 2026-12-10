@@ -210,6 +210,7 @@ export class ContainerManager {
 
         OUT_DIR: CONTAINER_OUTPUT_DIR,
         OUT_FILE_NAME: `${id}.json`,
+        TRACE_FILE_SUFFIX: id,
 
         ...env,
         ...uncensorMap(secrets),
@@ -289,11 +290,13 @@ export class ContainerManager {
     image: string,
     env: Record<string, string>,
   ): string[] {
-    const { addressProvider, marketConfigurators, rwaFactories } = this.config;
+    const { addressProvider, marketConfigurators, rwaFactories, castJson } =
+      this.config;
     const combinedEnv = {
       ADDRESS_PROVIDER: addressProvider,
       MARKET_CONFIGURATORS: marketConfigurators?.join(","),
       RWA_FACTORIES: rwaFactories?.join(","),
+      CAST_JSON: castJson ? "true" : undefined,
       // common env from config
       ...this.config.env,
       ...uncensorMap(this.config.secrets),

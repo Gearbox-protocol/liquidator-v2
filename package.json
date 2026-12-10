@@ -14,7 +14,8 @@
     "diagnose": "pnpm --filter @gearbox-protocol/liquidator-v2 diagnose",
     "typecheck:ci": "pnpm -r typecheck:ci",
     "check": "biome check --write",
-    "check:ci": "biome check"
+    "check:ci": "biome check",
+    "lint:docker": "hadolint Dockerfile && docker build --check ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
@@ -32,6 +33,12 @@
   "lint-staged": {
     "*.{ts,tsx,mts,mjs,json}": [
       "biome check --no-errors-on-unmatched --write"
+    ],
+    "Dockerfile": [
+      "hadolint"
+    ],
+    ".github/workflows/*.yml": [
+      "zizmor --offline"
     ]
   },
   "packageManager": "pnpm@12.27.0"

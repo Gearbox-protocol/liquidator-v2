@@ -225,6 +225,15 @@ export const Config = z
       description: "Explicitly set gas limit for SDK",
       env: "GAS_LIMIT",
     }),
+    /**
+     * Experimental: liquidators pass `--json` to cast and save traces as `.json` files
+     */
+    castJson: boolLike().optional().register(zommandRegistry, {
+      flags: "--cast-json",
+      description:
+        "Experimental: liquidators pass --json to cast and save traces as .json instead of .trace",
+      env: "CAST_JSON",
+    }),
   })
   .refine(v => !(!!v.blockNumber && !!v.blockOffset), {
     error: "cannot have both blockNumber and blockOffset",

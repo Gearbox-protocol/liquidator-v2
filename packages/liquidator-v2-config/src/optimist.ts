@@ -391,7 +391,8 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
    */
   error?: string;
   /**
-   * In case of error, cast call --trace ansii file name
+   * In case of error, name of the cast trace file: `<credit account>_<suffix>.trace`, where suffix is
+   * `TRACE_FILE_SUFFIX` (the track id in optimist) or random. ANSI `.trace`, or `.json` when cast runs with `--json`
    */
   traceFile?: string;
   /**

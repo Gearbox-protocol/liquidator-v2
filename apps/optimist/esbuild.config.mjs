@@ -29,7 +29,7 @@ build({
   platform: "node",
   format: "esm",
   outExtension: { ".js": ".mjs" },
-  target: ["node24"],
+  target: ["node26"],
   plugins: [ssh2Plugin],
   sourcemap: "external",
   banner: {

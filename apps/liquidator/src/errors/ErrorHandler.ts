@@ -1,11 +1,13 @@
+import { spawn as spawnChild } from "node:child_process";
 import events from "node:events";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
+import type { Writable } from "node:stream";
 import type { CommonSchema } from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import { spawn } from "@homebridge/node-pty-prebuilt-multiarch";
-import { nanoid } from "nanoid";
 import {
+  type Address,
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
@@ -15,6 +17,15 @@ import { DI } from "../di.js";
 import { type ILogger, Logger } from "../log/index.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
+import { traceFileName } from "./traceFileName.js";
+
+export interface ExplainOptions {
+  saveTrace?: boolean;
+  /**
+   * Credit account the error belongs to, used to name the trace file
+   */
+  creditAccount?: Address;
+}
 
 export interface ExplainedError {
   errorJson?: string;
@@ -33,10 +44,10 @@ export class ErrorHandler {
 
   public async explain(
     error: unknown,
-    saveTrace?: boolean,
+    opts: ExplainOptions = {},
   ): Promise<ExplainedError> {
     try {
-      return await this.#explain(error, saveTrace);
+      return await this.#explain(error, opts);
     } catch (e) {
       return {
         shortMessage: e instanceof Error ? e.message : String(e),
@@ -45,15 +56,18 @@ export class ErrorHandler {
     }
   }
 
-  async #explain(error: unknown, saveTrace?: boolean): Promise<ExplainedError> {
+  async #explain(
+    error: unknown,
+    opts: ExplainOptions,
+  ): Promise<ExplainedError> {
     if (error instanceof PreDecodedError) {
       return error.decoded;
     }
     if (error instanceof BaseError) {
       let traceFile: string | undefined;
-      if (saveTrace) {
+      if (opts.saveTrace) {
         try {
-          traceFile = await this.#saveErrorTrace(error);
+          traceFile = await this.#saveErrorTrace(error, opts.creditAccount);
         } catch {}
       }
       const shortMessages: string[] = [];
@@ -100,7 +114,10 @@ export class ErrorHandler {
    * @param error
    * @returns
    */
-  async #saveErrorTrace(e: BaseError): Promise<string | undefined> {
+  async #saveErrorTrace(
+    e: BaseError,
+    creditAccount?: Address,
+  ): Promise<string | undefined> {
     let cast: string[] = [];
     // this only works for anvil, so we expect jsonRpcProviders to be set
     const anvilURL = this.config.jsonRpcProviders?.[0];
@@ -146,38 +163,51 @@ export class ErrorHandler {
     if (!cast.length) {
       return undefined;
     }
-    return this.#runCast(cast);
+    return this.#runCast(cast, creditAccount);
   }
 
   /**
-   * Runs cast cli command and saves output to a unique file
+   * Runs cast cli command and saves output to a file named after the credit account
    * @param args
+   * @param creditAccount
    * @returns
    */
-  async #runCast(args: string[]): Promise<string | undefined> {
-    if (!this.config.castBin || !this.config.outDir) {
+  async #runCast(
+    args: string[],
+    creditAccount?: Address,
+  ): Promise<string | undefined> {
+    const { castBin, castJson, castTimeout, outDir, traceFileSuffix } =
+      this.config;
+    if (!castBin || !outDir) {
       return undefined;
     }
 
     try {
-      const traceId = `${nanoid()}.trace`;
-      const traceFile = path.resolve(this.config.outDir, traceId);
+      const castArgs = castJson ? [args[0], "--json", ...args.slice(1)] : args;
+      const traceId = traceFileName({
+        creditAccount,
+        suffix: traceFileSuffix,
+        json: castJson,
+      });
+      const traceFile = path.resolve(outDir, traceId);
       const out = createWriteStream(traceFile, "utf-8");
       await events.once(out, "open");
-      const castTimeout = this.config.castTimeout;
       const useTimeout = !!castTimeout && !castTimeout.startsWith("0");
-      const cmd = useTimeout ? "timeout" : this.config.castBin;
+      const cmd = useTimeout ? "timeout" : castBin;
       const fullArgs = useTimeout
-        ? [castTimeout, this.config.castBin, ...args]
-        : args;
+        ? [castTimeout, castBin, ...castArgs]
+        : castArgs;
       const command = [cmd, ...fullArgs].map(shellQuote).join(" ");
-      out.write(`${command}\n`);
-      // use node-pty instead of node:child_process to have colored output
-      const pty = spawn(cmd, fullArgs, { cols: 1024 });
-      pty.onData(data => out.write(data));
-      const exitCode = await new Promise<number>(resolve => {
-        pty.onExit(({ exitCode: code }) => resolve(code));
-      });
+      let exitCode: number;
+      if (castJson) {
+        const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
+        this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
+        exitCode = await this.#spawnPiped(cmd, fullArgs, out);
+      } else {
+        out.write(`${command}\n`);
+        exitCode = await this.#spawnPty(cmd, fullArgs, out);
+      }
+      out.end();
       // `timeout` exits with 124 when the deadline is reached
       if (useTimeout && exitCode === 124) {
         this.log.warn(`cast timed out after ${castTimeout}: ${command}`);
@@ -187,6 +217,46 @@ export class ErrorHandler {
     } catch (e) {
       this.log.warn(`failed to save trace: ${e}`);
     }
+  }
+
+  /**
+   * Uses node-pty instead of node:child_process to have colored output.
+   * The pty merges stderr into the output.
+   */
+  async #spawnPty(cmd: string, args: string[], out: Writable): Promise<number> {
+    const pty = spawn(cmd, args, { cols: 1024 });
+    pty.onData(data => out.write(data));
+    return new Promise<number>(resolve => {
+      pty.onExit(({ exitCode }) => resolve(exitCode));
+    });
+  }
+
+  /**
+   * Writes only stdout to the output, so that cast's stderr
+   * (warnings, progress, errors) does not corrupt json output
+   */
+  async #spawnPiped(
+    cmd: string,
+    args: string[],
+    out: Writable,
+  ): Promise<number> {
+    const child = spawnChild(cmd, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.pipe(out, { end: false });
+    let stderr = "";
+    child.stderr.setEncoding("utf-8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    const exitCode = await new Promise<number>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", code => resolve(code ?? -1));
+    });
+    if (stderr.trim()) {
+      this.log.debug(`cast exited with code ${exitCode}, stderr: ${stderr}`);
+    }
+    return exitCode;
   }
 
   #unwrapCause(e: Error): Pick<ExplainedError, "longMessage" | "shortMessage"> {
