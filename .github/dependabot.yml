@@ -11,3 +11,23 @@ updates:
       actions:
         patterns:
           - "*"
+  - package-ecosystem: docker
+    target-branch: beta
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: fix
+      include: scope
+    ignore:
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
+      # Bumped by hand together with `packageManager` in package.json.
+      - dependency-name: pnpm/pnpm
+    groups:
+      docker:
+        patterns:
+          - "*"
