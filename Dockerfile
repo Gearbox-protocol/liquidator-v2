@@ -26,47 +26,30 @@ FROM node-build AS deps
 
 WORKDIR /app
 
-# Copy only manifests + lockfile first so the install layer stays cached across
-# source-only changes.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/liquidator/package.json apps/liquidator/
-COPY apps/optimist/package.json apps/optimist/
-COPY packages/liquidator-v2-config/package.json packages/liquidator-v2-config/
-COPY packages/cli-utils/package.json packages/cli-utils/
-
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile --store-dir /pnpm/store
+# `pnpm fetch` reads only the lockfile, so the download layer stays cached
+# across source and manifest changes. The store lives in the layer rather than
+# a cache mount, so a cached layer is self-contained in CI.
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch --store-dir /pnpm/store
 
 COPY . .
+RUN pnpm install --offline --frozen-lockfile --store-dir /pnpm/store
 
 # ---- shared: build every app (esbuild bundles) ----
 FROM deps AS build
 
 RUN pnpm -r build
 
-# ---- liquidator: production node_modules (flat) ----
-FROM node-build AS liquidator-prod
-
-WORKDIR /app
-
-COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml /app/
-COPY --from=build /app/apps/liquidator/package.json /app/apps/liquidator/package.json
-COPY --from=build /app/apps/optimist/package.json /app/apps/optimist/package.json
-COPY --from=build /app/packages/liquidator-v2-config/package.json /app/packages/liquidator-v2-config/package.json
-COPY --from=build /app/packages/cli-utils/package.json /app/packages/cli-utils/package.json
-COPY --from=build /app/apps/liquidator/build/ /app/apps/liquidator/build
-
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm pkg delete scripts.prepare \
-    && pnpm install --prod --frozen-lockfile --store-dir /pnpm/store
-
-# The bundled entry runs from /app/index.mjs and imports the only external
-# runtime dependency (@homebridge/node-pty-prebuilt-multiarch, native bindings)
-# via ESM, which resolves only through node_modules. pnpm hoists it privately
-# under .pnpm, so expose it at the top level.
-RUN mkdir -p /app/node_modules/@homebridge \
-    && ln -s /app/node_modules/.pnpm/node_modules/@homebridge/node-pty-prebuilt-multiarch \
-       /app/node_modules/@homebridge/node-pty-prebuilt-multiarch
+# Production node_modules per app: whatever a bundle leaves external, which ESM
+# resolves only through node_modules. For the liquidator that is node-pty; the
+# optimist bundle has no externals. The lockfile deploy derives is a subset of
+# the one fetch and install already checked against the supply-chain policies;
+# re-checking it needs registry metadata, which is not offline.
+# hadolint ignore=DL3059
+RUN pnpm --filter @gearbox-protocol/liquidator-v2 --prod deploy --offline \
+       --trust-lockfile --store-dir /pnpm/store /prod/liquidator \
+    && pnpm --filter @gearbox-protocol/optimist --prod deploy --offline \
+       --trust-lockfile --store-dir /pnpm/store /prod/optimist
 
 # ---- liquidator: final image ----
 FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9 AS liquidator
@@ -79,8 +62,8 @@ LABEL org.opencontainers.image.source=https://github.com/Gearbox-protocol/liquid
 # into. OUT_DIR defaults to the working directory, so /app must be writable.
 USER 1000:1000
 WORKDIR /app
-COPY --from=liquidator-prod /app/node_modules /app/node_modules
-COPY --from=liquidator-prod /app/apps/liquidator/build/ /app/
+COPY --from=build /prod/liquidator/node_modules /app/node_modules
+COPY --from=build /app/apps/liquidator/build/ /app/
 # `cast` (optimistic trace generation) and `timeout` come from target-platform
 # stages, so no binary here is built or run under emulation.
 COPY --from=foundry /usr/local/bin/cast /app/cast
@@ -89,7 +72,7 @@ ENV PATH="/app:${PATH}"
 
 ENTRYPOINT ["/nodejs/bin/node", "--enable-source-maps", "/app/index.mjs"]
 
-# ---- optimist: final image (esbuild output is fully bundled) ----
+# ---- optimist: final image ----
 FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9 AS optimist
 ARG OPTIMIST_VERSION
 ARG OPTIMIST_TAG
@@ -101,6 +84,7 @@ LABEL org.opencontainers.image.source=https://github.com/Gearbox-protocol/liquid
 
 USER 1000:1000
 WORKDIR /app
+COPY --from=build /prod/optimist/node_modules /app/node_modules
 COPY --from=build /app/apps/optimist/build/ /app/
 
 ENTRYPOINT ["/nodejs/bin/node", "--enable-source-maps", "/app/index.mjs"]
