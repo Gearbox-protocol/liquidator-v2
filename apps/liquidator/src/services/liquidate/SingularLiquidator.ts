@@ -327,7 +327,10 @@ export default class SingularLiquidator
           // only if that pre-decoding failed for some reason.
           const decoded =
             strategyResult.decoded ??
-            (await this.errorHandler.explain(strategyResult.error, true));
+            (await this.errorHandler.explain(strategyResult.error, {
+              saveTrace: true,
+              creditAccount: acc.creditAccount,
+            }));
           result.traceFile = decoded.traceFile;
           result.error = `cannot liquidate: ${decoded.longMessage}`.replaceAll(
             "\n",
@@ -344,7 +347,10 @@ export default class SingularLiquidator
       }
     } catch (e) {
       result.isError = true;
-      const decoded = await this.errorHandler.explain(e, true);
+      const decoded = await this.errorHandler.explain(e, {
+        saveTrace: true,
+        creditAccount: acc.creditAccount,
+      });
       result.traceFile = decoded.traceFile;
       result.error = decoded.longMessage.replaceAll("\n", "\\n");
       this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
@@ -414,7 +420,10 @@ export default class SingularLiquidator
     } catch (e) {
       logger.error(e, "strategy failed");
       // Decode the error (and save foundry trace) before reverting the snapshot
-      const decoded = await this.errorHandler.explain(e, true);
+      const decoded = await this.errorHandler.explain(e, {
+        saveTrace: true,
+        creditAccount: acc.creditAccount,
+      });
       result = { ...result, success: false, error: e as Error, decoded };
     } finally {
       if (snapshotId) {

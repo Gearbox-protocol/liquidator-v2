@@ -6,8 +6,8 @@ import type { Writable } from "node:stream";
 import type { CommonSchema } from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import { spawn } from "@homebridge/node-pty-prebuilt-multiarch";
-import { nanoid } from "nanoid";
 import {
+  type Address,
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
@@ -17,6 +17,15 @@ import { DI } from "../di.js";
 import { type ILogger, Logger } from "../log/index.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
+import { traceFileName } from "./traceFileName.js";
+
+export interface ExplainOptions {
+  saveTrace?: boolean;
+  /**
+   * Credit account the error belongs to, used to name the trace file
+   */
+  creditAccount?: Address;
+}
 
 export interface ExplainedError {
   errorJson?: string;
@@ -35,10 +44,10 @@ export class ErrorHandler {
 
   public async explain(
     error: unknown,
-    saveTrace?: boolean,
+    opts: ExplainOptions = {},
   ): Promise<ExplainedError> {
     try {
-      return await this.#explain(error, saveTrace);
+      return await this.#explain(error, opts);
     } catch (e) {
       return {
         shortMessage: e instanceof Error ? e.message : String(e),
@@ -47,15 +56,18 @@ export class ErrorHandler {
     }
   }
 
-  async #explain(error: unknown, saveTrace?: boolean): Promise<ExplainedError> {
+  async #explain(
+    error: unknown,
+    opts: ExplainOptions,
+  ): Promise<ExplainedError> {
     if (error instanceof PreDecodedError) {
       return error.decoded;
     }
     if (error instanceof BaseError) {
       let traceFile: string | undefined;
-      if (saveTrace) {
+      if (opts.saveTrace) {
         try {
-          traceFile = await this.#saveErrorTrace(error);
+          traceFile = await this.#saveErrorTrace(error, opts.creditAccount);
         } catch {}
       }
       const shortMessages: string[] = [];
@@ -102,7 +114,10 @@ export class ErrorHandler {
    * @param error
    * @returns
    */
-  async #saveErrorTrace(e: BaseError): Promise<string | undefined> {
+  async #saveErrorTrace(
+    e: BaseError,
+    creditAccount?: Address,
+  ): Promise<string | undefined> {
     let cast: string[] = [];
     // this only works for anvil, so we expect jsonRpcProviders to be set
     const anvilURL = this.config.jsonRpcProviders?.[0];
@@ -148,23 +163,32 @@ export class ErrorHandler {
     if (!cast.length) {
       return undefined;
     }
-    return this.#runCast(cast);
+    return this.#runCast(cast, creditAccount);
   }
 
   /**
-   * Runs cast cli command and saves output to a unique file
+   * Runs cast cli command and saves output to a file named after the credit account
    * @param args
+   * @param creditAccount
    * @returns
    */
-  async #runCast(args: string[]): Promise<string | undefined> {
-    const { castBin, castJson, castTimeout, outDir } = this.config;
+  async #runCast(
+    args: string[],
+    creditAccount?: Address,
+  ): Promise<string | undefined> {
+    const { castBin, castJson, castTimeout, outDir, traceFileSuffix } =
+      this.config;
     if (!castBin || !outDir) {
       return undefined;
     }
 
     try {
       const castArgs = castJson ? [args[0], "--json", ...args.slice(1)] : args;
-      const traceId = `${nanoid()}.${castJson ? "json" : "trace"}`;
+      const traceId = traceFileName({
+        creditAccount,
+        suffix: traceFileSuffix,
+        json: castJson,
+      });
       const traceFile = path.resolve(outDir, traceId);
       const out = createWriteStream(traceFile, "utf-8");
       await events.once(out, "open");

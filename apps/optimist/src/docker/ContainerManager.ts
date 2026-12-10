@@ -210,6 +210,7 @@ export class ContainerManager {
 
         OUT_DIR: CONTAINER_OUTPUT_DIR,
         OUT_FILE_NAME: `${id}.json`,
+        TRACE_FILE_SUFFIX: id,
 
         ...env,
         ...uncensorMap(secrets),

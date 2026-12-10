@@ -84,11 +84,12 @@ export const LiquidatorConfig = z
      * Used as
      * - a part of container ids
      * - a part of output file name
+     * - a part of cast trace file names
      * - loki label
      */
     id: z
       .string()
-      .regex(/[0-9A-Za-z_]+/)
+      .regex(/^[0-9A-Za-z_]+$/)
       .min(2),
     /**
      * Addresses of instances that run this config

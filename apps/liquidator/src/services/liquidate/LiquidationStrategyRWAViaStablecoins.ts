@@ -253,7 +253,10 @@ export default class LiquidationStrategyRWAViaStablecoins
       };
     } catch (e) {
       // Save the foundry trace BEFORE reverting the snapshot
-      const decoded = await this.errorHandler.explain(e, true);
+      const decoded = await this.errorHandler.explain(e, {
+        saveTrace: true,
+        creditAccount: ca.creditAccount,
+      });
       await this.client.anvil.revert({ id: snapshotId });
       this.logger.error(e, "error in makeLiquidatable");
 
