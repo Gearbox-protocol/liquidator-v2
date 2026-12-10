@@ -116,6 +116,7 @@ In optimistic mode no private key is used. Instead, transactions are sent from a
 --out-s3-prefix <prefix>                     S3 bucket path prefix (env variable OUT_S3_PREFIX)
 --out-file-name <name>                       Filename of json with optimistic liquidation results for s3 or dir output (env variable OUT_FILE_NAME)
 --cast-bin <path>                            Path to foundry/cast binary, so that we can create tree-like traces in case of errors (env variable CAST_BIN)
+--cast-json                                  Experimental: pass --json to cast and save traces as .json instead of .trace (env variable CAST_JSON)
 ```
 
 ## Important information for contributors

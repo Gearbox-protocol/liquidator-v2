@@ -1,6 +1,8 @@
+import { spawn as spawnChild } from "node:child_process";
 import events from "node:events";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
+import type { Writable } from "node:stream";
 import type { CommonSchema } from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import { spawn } from "@homebridge/node-pty-prebuilt-multiarch";
@@ -155,29 +157,33 @@ export class ErrorHandler {
    * @returns
    */
   async #runCast(args: string[]): Promise<string | undefined> {
-    if (!this.config.castBin || !this.config.outDir) {
+    const { castBin, castJson, castTimeout, outDir } = this.config;
+    if (!castBin || !outDir) {
       return undefined;
     }
 
     try {
-      const traceId = `${nanoid()}.trace`;
-      const traceFile = path.resolve(this.config.outDir, traceId);
+      const castArgs = castJson ? [args[0], "--json", ...args.slice(1)] : args;
+      const traceId = `${nanoid()}.${castJson ? "json" : "trace"}`;
+      const traceFile = path.resolve(outDir, traceId);
       const out = createWriteStream(traceFile, "utf-8");
       await events.once(out, "open");
-      const castTimeout = this.config.castTimeout;
       const useTimeout = !!castTimeout && !castTimeout.startsWith("0");
-      const cmd = useTimeout ? "timeout" : this.config.castBin;
+      const cmd = useTimeout ? "timeout" : castBin;
       const fullArgs = useTimeout
-        ? [castTimeout, this.config.castBin, ...args]
-        : args;
+        ? [castTimeout, castBin, ...castArgs]
+        : castArgs;
       const command = [cmd, ...fullArgs].map(shellQuote).join(" ");
-      out.write(`${command}\n`);
-      // use node-pty instead of node:child_process to have colored output
-      const pty = spawn(cmd, fullArgs, { cols: 1024 });
-      pty.onData(data => out.write(data));
-      const exitCode = await new Promise<number>(resolve => {
-        pty.onExit(({ exitCode: code }) => resolve(code));
-      });
+      let exitCode: number;
+      if (castJson) {
+        const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
+        this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
+        exitCode = await this.#spawnPiped(cmd, fullArgs, out);
+      } else {
+        out.write(`${command}\n`);
+        exitCode = await this.#spawnPty(cmd, fullArgs, out);
+      }
+      out.end();
       // `timeout` exits with 124 when the deadline is reached
       if (useTimeout && exitCode === 124) {
         this.log.warn(`cast timed out after ${castTimeout}: ${command}`);
@@ -187,6 +193,46 @@ export class ErrorHandler {
     } catch (e) {
       this.log.warn(`failed to save trace: ${e}`);
     }
+  }
+
+  /**
+   * Uses node-pty instead of node:child_process to have colored output.
+   * The pty merges stderr into the output.
+   */
+  async #spawnPty(cmd: string, args: string[], out: Writable): Promise<number> {
+    const pty = spawn(cmd, args, { cols: 1024 });
+    pty.onData(data => out.write(data));
+    return new Promise<number>(resolve => {
+      pty.onExit(({ exitCode }) => resolve(exitCode));
+    });
+  }
+
+  /**
+   * Writes only stdout to the output, so that cast's stderr
+   * (warnings, progress, errors) does not corrupt json output
+   */
+  async #spawnPiped(
+    cmd: string,
+    args: string[],
+    out: Writable,
+  ): Promise<number> {
+    const child = spawnChild(cmd, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.pipe(out, { end: false });
+    let stderr = "";
+    child.stderr.setEncoding("utf-8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    const exitCode = await new Promise<number>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", code => resolve(code ?? -1));
+    });
+    if (stderr.trim()) {
+      this.log.debug(`cast exited with code ${exitCode}, stderr: ${stderr}`);
+    }
+    return exitCode;
   }
 
   #unwrapCause(e: Error): Pick<ExplainedError, "longMessage" | "shortMessage"> {

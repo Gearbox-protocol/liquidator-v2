@@ -110,6 +110,15 @@ export const CommonSchema = z.object({
     env: "CAST_TIMEOUT",
   }),
   /**
+   * Experimental: pass `--json` to cast, so traces are saved as `.json` files instead of ANSI `.trace` files
+   */
+  castJson: boolLike().optional().register(zommandRegistry, {
+    flags: "--cast-json",
+    description:
+      "Experimental: pass --json to cast and save traces as .json instead of .trace",
+    env: "CAST_JSON",
+  }),
+  /**
    * Stale block threshold in seconds, to notify and try to rotate rpc provider. 0 means no monitoring
    */
   staleBlockThreshold: z.coerce
