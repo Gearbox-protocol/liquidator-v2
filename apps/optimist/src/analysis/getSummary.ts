@@ -19,6 +19,7 @@ export function getSummary(report: ExecutionReport): IOptimistExecutionSummary {
 
   const failed = getFailedAccounts(filterReportByRole(report, "service"), {
     useWhitelist: true,
+    useMarketChecks: true,
   });
   const state = report.sdkState.plugins.accounts;
   return {

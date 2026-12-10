@@ -13,6 +13,7 @@ node_modules/
 typechain/
 .pnpm-store/
 .vscode/mise-tools/
+tmp/
 
 **/logs/*.json
 *.log

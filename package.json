@@ -22,7 +22,7 @@
     "@commitlint/config-conventional": "^21.3.0",
     "@gearbox-protocol/biome-config": "^1.1.12",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.3"
+    "lint-staged": "^17.7.0"
   },
   "commitlint": {
     "extends": [
@@ -34,5 +34,5 @@
       "biome check --no-errors-on-unmatched --write"
     ]
   },
-  "packageManager": "pnpm@12.26.0"
+  "packageManager": "pnpm@12.27.0"
 }

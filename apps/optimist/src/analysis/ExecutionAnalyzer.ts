@@ -38,6 +38,7 @@ export class ExecutionAnalyzer {
         title: "manual liquidation",
         severe: false,
         useWhitelist: false,
+        useMarketChecks: false,
       }),
     ],
   };

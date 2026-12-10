@@ -1,5 +1,6 @@
 import type {
   ExecutionReport,
+  MarketCheckResult,
   OptimisticResult,
   WhitelistEntry,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -12,6 +13,7 @@ const ACC_1: Address = "0x1111111111111111111111111111111111111111";
 const ACC_2: Address = "0x2222222222222222222222222222222222222222";
 const CM: Address = "0x3333333333333333333333333333333333333333";
 const ASSET: Address = "0x4444444444444444444444444444444444444444";
+const ACC_CHECKSUMMED: Address = "0xD032Ae98974063Aa4F24d65358f947EE198E4944";
 
 type Outcome = "success" | "warning" | "error";
 
@@ -35,17 +37,32 @@ function result(
   } as OptimisticResult;
 }
 
-function report(
-  results: OptimisticResult[],
-  whitelist: Address[] = [],
-): Pick<ExecutionReport, "results" | "whitelist"> {
+function marketCheck(
+  account: Address,
+  marketBlocked: boolean,
+): MarketCheckResult {
   return {
-    results,
-    whitelist: whitelist.map(address => ({ address }) as WhitelistEntry),
+    check: "test",
+    title: "Test",
+    account,
+    marketBlocked,
+    summary: "test",
   };
 }
 
-const withWhitelist = { useWhitelist: true };
+function report(
+  results: OptimisticResult[],
+  whitelist: Address[] = [],
+  marketChecks?: MarketCheckResult[],
+): Pick<ExecutionReport, "results" | "whitelist" | "marketChecks"> {
+  return {
+    results,
+    whitelist: whitelist.map(address => ({ address }) as WhitelistEntry),
+    marketChecks,
+  };
+}
+
+const withWhitelist = { useWhitelist: true, useMarketChecks: true };
 
 describe("getFailedAccounts", () => {
   it("returns nothing when every account succeeded on some track", () => {
@@ -79,8 +96,60 @@ describe("getFailedAccounts", () => {
 
   it("ignores the whitelist when asked to", () => {
     const r = report([result(ACC_1, "full", "error")], [ACC_1]);
-    expect(getFailedAccounts(r, { useWhitelist: false })).toEqual([
-      { acc: ACC_1, cm: CM },
-    ]);
+    expect(
+      getFailedAccounts(r, { useWhitelist: false, useMarketChecks: true }),
+    ).toEqual([{ acc: ACC_1, cm: CM }]);
+  });
+
+  describe("market checks", () => {
+    it("skips market-blocked accounts", () => {
+      const r = report(
+        [
+          result(ACC_CHECKSUMMED, "full", "error"),
+          result(ACC_2, "full", "error"),
+        ],
+        [],
+        [marketCheck(ACC_CHECKSUMMED, true)],
+      );
+      expect(getFailedAccounts(r, withWhitelist)).toEqual([
+        { acc: ACC_2, cm: CM },
+      ]);
+    });
+
+    it("changes nothing when the check did not block the account", () => {
+      const r = report(
+        [result(ACC_1, "full", "error")],
+        [],
+        [marketCheck(ACC_1, false)],
+      );
+      expect(getFailedAccounts(r, withWhitelist)).toEqual([
+        { acc: ACC_1, cm: CM },
+      ]);
+    });
+
+    it("ignores the verdict when asked to", () => {
+      const r = report(
+        [result(ACC_1, "full", "error")],
+        [],
+        [marketCheck(ACC_1, true)],
+      );
+      expect(
+        getFailedAccounts(r, { useWhitelist: true, useMarketChecks: false }),
+      ).toEqual([{ acc: ACC_1, cm: CM }]);
+    });
+
+    it.each([true, false])(
+      "keeps out a market-blocked account that succeeded on another track (useMarketChecks: %s)",
+      useMarketChecks => {
+        const r = report(
+          [result(ACC_1, "full", "error"), result(ACC_1, "partial", "success")],
+          [],
+          [marketCheck(ACC_1, true)],
+        );
+        expect(
+          getFailedAccounts(r, { useWhitelist: true, useMarketChecks }),
+        ).toEqual([]);
+      },
+    );
   });
 });
