@@ -35,6 +35,14 @@ For example, write some options to .env file, and pass some more via cli flags
 docker run --env-file .env ghcr.io/gearbox-protocol/liquidator-v2:latest --optimistic --slippage 100
 ```
 
+Released images carry a signed build provenance attestation and an SBOM. To verify an image (the same works for `ghcr.io/gearbox-protocol/optimist`):
+
+```bash
+gh attestation verify oci://ghcr.io/gearbox-protocol/liquidator-v2:<version> --repo Gearbox-protocol/liquidator-v2
+```
+
+The release job summary lists each image as `image:version@sha256:digest`; pin that digest to deploy exactly the attested image.
+
 ## Configuration options
 
 ### RPC providers
