@@ -20,13 +20,17 @@ export interface GetFailedAccountsOptions {
    * Whitelisted accounts are never failed. Curator notifications and the manual role ignore the whitelist
    */
   useWhitelist: boolean;
+  /**
+   * Market-blocked accounts are never failed. Market checks only cover the service role
+   */
+  useMarketChecks: boolean;
 }
 
 /**
  * Returns accounts whose {@link accountStatus} is `error`
  */
 export function getFailedAccounts(
-  report: Pick<ExecutionReport, "results" | "whitelist">,
+  report: Pick<ExecutionReport, "results" | "whitelist" | "marketChecks">,
   options: GetFailedAccountsOptions,
 ): FailedAccount[] {
   const resultsByAcc = new AddressMap<OptimisticResult[]>();
@@ -35,6 +39,11 @@ export function getFailedAccounts(
   }
   const whitelist = new AddressSet(
     options.useWhitelist ? report.whitelist?.map(e => e.address) : [],
+  );
+  const marketBlocked = new AddressSet(
+    options.useMarketChecks
+      ? report.marketChecks?.filter(c => c.marketBlocked).map(c => c.account)
+      : [],
   );
 
   const failed: FailedAccount[] = [];
@@ -52,7 +61,11 @@ export function getFailedAccounts(
       whitelist.has(acc) || // account is whitelisted
       whitelist.has(cm) || // credit manager is whitelisted
       whitelist.intersection(assets).size > 0; // at least one asset is whitelisted
-    if (accountStatus(results, { whitelisted }) === "error") {
+    const status = accountStatus(results, {
+      whitelisted,
+      marketBlocked: marketBlocked.has(acc),
+    });
+    if (status === "error") {
       failed.push({ acc, cm });
     }
   }

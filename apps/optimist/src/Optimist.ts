@@ -12,6 +12,7 @@ import {
   type AccountLabels,
   type ExecutionReport,
   filterReportByRole,
+  type MarketCheckResult,
   reportRoles,
   type TrackReport,
   type WhitelistEntry,
@@ -22,12 +23,13 @@ import axios, { isAxiosError } from "axios";
 import parseDuration from "parse-duration";
 import type { Logger as ILogger } from "pino";
 import { z } from "zod/v4";
-import { ExecutionAnalyzer, getSummary } from "./analysis";
+import { ExecutionAnalyzer, getFailedAccounts, getSummary } from "./analysis";
 import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
 import type { ContainerManager } from "./docker";
 import { Logger } from "./logger";
+import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
 import type { ITrack, TypedSDK } from "./types";
@@ -132,6 +134,8 @@ export default class Optimist {
           end: t.end,
         }),
       );
+      executionReport.marketChecks =
+        await this.#runMarketChecks(executionReport);
       this.logger.info("finished");
     } catch (e) {
       this.logger.error(e);
@@ -233,6 +237,25 @@ export default class Optimist {
     } catch (e) {
       this.logger.warn(e);
     }
+  }
+
+  /**
+   * Checks accounts that failed on service tracks, whitelisted ones included
+   */
+  async #runMarketChecks(
+    executionReport: ExecutionReport,
+  ): Promise<MarketCheckResult[]> {
+    const failed = getFailedAccounts(
+      filterReportByRole(executionReport, "service"),
+      { useWhitelist: false, useMarketChecks: false },
+    );
+    return runMarketChecks({
+      checks: MARKET_CHECKS[this.config.network],
+      accounts: this.sdk.plugins.accounts.accounts,
+      failed,
+      sdk: this.sdk,
+      logger: this.logger,
+    });
   }
 
   async #analyze(executionReport: ExecutionReport): Promise<void> {

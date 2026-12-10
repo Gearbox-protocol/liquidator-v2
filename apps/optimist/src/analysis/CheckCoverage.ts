@@ -26,6 +26,10 @@ interface CheckCoverageOptions {
    * Whether whitelisted accounts are excluded. The whitelist is always ignored for curators
    */
   useWhitelist?: boolean;
+  /**
+   * Whether market-blocked accounts are excluded. Applies to curators too
+   */
+  useMarketChecks?: boolean;
 }
 
 /**
@@ -42,12 +46,19 @@ export class CheckCoverage implements ICheck {
   readonly #title: string;
   readonly #severe: boolean;
   readonly #useWhitelist: boolean;
+  readonly #useMarketChecks: boolean;
 
   constructor(opts: CheckCoverageOptions = {}) {
-    const { title, severe = true, useWhitelist = true } = opts;
+    const {
+      title,
+      severe = true,
+      useWhitelist = true,
+      useMarketChecks = true,
+    } = opts;
     this.#title = title ?? "any liquidator";
     this.#severe = severe;
     this.#useWhitelist = useWhitelist;
+    this.#useMarketChecks = useMarketChecks;
   }
 
   async check(
@@ -56,6 +67,7 @@ export class CheckCoverage implements ICheck {
   ): Promise<INotification | undefined> {
     const failed = getFailedAccounts(report, {
       useWhitelist: this.#useWhitelist && !curator,
+      useMarketChecks: this.#useMarketChecks,
     });
 
     if (failed.length === 0) {
