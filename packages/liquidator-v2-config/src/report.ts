@@ -36,6 +36,30 @@ export interface TrackReport {
   role?: TrackRole;
 }
 
+/**
+ * Verdict of one market check on one credit account.
+ * The numbers behind the verdict are not stored here, they are in the optimist log.
+ */
+export interface MarketCheckResult {
+  /**
+   * Check id, e.g. `midas-mf-one-liquidity`
+   */
+  check: string;
+  /**
+   * Human-readable check name, e.g. `mF-ONE instant redemption liquidity`
+   */
+  title: string;
+  account: Address;
+  /**
+   * Market conditions make the account impossible to liquidate
+   */
+  marketBlocked: boolean;
+  /**
+   * One-line explanation of the verdict, e.g. `available 2.91 USDC < required 32,851.04 USDC (10% of position)`
+   */
+  summary: string;
+}
+
 export interface ExecutionReport {
   /**
    * execution_id to view logs in grafana
@@ -59,6 +83,11 @@ export interface ExecutionReport {
    * Account/CM/Token addresses that we do not need to alert about, if they cannot be liquidated
    */
   whitelist?: WhitelistEntry[];
+  /**
+   * Market check verdicts for accounts that failed on service tracks, passing ones included.
+   * Missing in reports produced before market checks were introduced
+   */
+  marketChecks?: MarketCheckResult[];
   /**
    * Human-readable credit account labels, loaded from external file
    */
