@@ -1,0 +1,57 @@
+name: Cleanup images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write # delete package versions on ghcr.io
+    concurrency:
+      group: cleanup-images
+      cancel-in-progress: false
+    # GitHub rejects continue-on-error on a job that calls a reusable workflow, so it lives here
+    continue-on-error: true
+    steps:
+      # fails closed: without the production version no cleanup step runs
+      - name: Read production version
+        id: production
+        run: |
+          set -euo pipefail
+          version=$(curl -sS --fail --max-time 30 --retry 3 https://monitoring.gearbox.foundation/versions | jq -r '.liquidator // empty')
+          version="${version%%@*}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected production liquidator version: '${version}'"
+            exit 1
+          fi
+          echo "Production liquidator version: ${version}"
+          echo "exclude-tags=^(latest|beta|${version//./\\.})\$" >> "$GITHUB_OUTPUT"
+
+      # delete-tags patterns are anchored and list tags positively: the action also tests them against image digests
+      - name: Delete prereleases, legacy tags and untagged images
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          packages: liquidator-v2,optimist
+          dry-run: true
+          use-regex: true
+          older-than: 30 days
+          exclude-tags: ${{ steps.production.outputs.exclude-tags }}
+          delete-tags: '^(\d+\.\d+\.\d+-.+|next|fallback|\d+)$'
+          delete-untagged: true
+          delete-orphaned-images: true
+
+      - name: Delete stable versions beyond the 5 newest
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          packages: liquidator-v2,optimist
+          dry-run: true
+          use-regex: true
+          older-than: 30 days
+          exclude-tags: ${{ steps.production.outputs.exclude-tags }}
+          delete-tags: '^\d+\.\d+\.\d+$'
+          keep-n-tagged: 5
+          validate: true

@@ -251,3 +251,10 @@ jobs:
             echo "ghcr.io/gearbox-protocol/optimist:${RELEASE_VERSION}@${OPTIMIST_DIGEST}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    needs: [release, images]
+    if: needs.release.outputs.new_release_published == 'true'
+    permissions:
+      packages: write # delete old image versions
+    uses: $/.github/workflows/cleanup-images.yml
