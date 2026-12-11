@@ -1,6 +1,7 @@
 export * from "./CensoredString.js";
 export * from "./CensoredURL.js";
 export * from "./createPinoCensor.js";
+export * from "./DeployableContract.js";
 export * from "./fetchRetry.js";
 export * from "./getFirstHttpTransportOptions.js";
 export * from "./getProviders.js";
