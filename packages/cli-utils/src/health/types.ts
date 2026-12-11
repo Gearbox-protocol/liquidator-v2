@@ -224,6 +224,95 @@ export interface IDeleverageStatus {
 }
 
 /**
+ * ERC-20 balance of a contract.
+ */
+export interface ITokenBalance {
+  /**
+   * Token address
+   */
+  token: Address;
+  /**
+   * Token symbol
+   */
+  symbol: string;
+  /**
+   * Token decimals
+   */
+  decimals: number;
+  /**
+   * Balance, in the smallest units of the token
+   */
+  balance: bigint;
+}
+
+/**
+ * Credit manager served by a partial liquidator contract.
+ */
+export interface IPartialContractCreditManager {
+  /**
+   * Address of the credit manager
+   */
+  address: Address;
+  /**
+   * Whether the contract has a conversion credit account in the credit manager (`cmToCA` is non-zero on-chain).
+   *
+   * Its status is `healthy` when the value is `true`, and also when it is `false` and the contract
+   * will open the account during the first liquidation.
+   * It turns to `alert` when the value is `false` and the liquidator's attempt to register
+   * the credit manager failed since the last restart.
+   */
+  registered: HealthStatusValue<boolean>;
+}
+
+/**
+ * Status of a single partial liquidator (or unwinder) contract.
+ */
+export interface IPartialContractStatus {
+  /**
+   * Solidity contract name, e.g. `AaveLiquidator` or `GhoUnwinder`
+   */
+  contractType: string;
+  /**
+   * Whether the contract is deployed.
+   *
+   * Its status turns to `alert` when the liquidator tried to deploy the contract and failed.
+   */
+  deployed: HealthStatusValue<boolean>;
+  /**
+   * Address of the contract. Absent when the contract is not deployed.
+   */
+  address?: Address;
+  /**
+   * Balances of the tokens that can accumulate on the contract, zero balances included.
+   * Empty when the contract is not deployed.
+   */
+  balances: ITokenBalance[];
+  /**
+   * Credit managers that this contract serves
+   */
+  creditManagers: IPartialContractCreditManager[];
+}
+
+/**
+ * Partial liquidator contracts of a liquidator that runs in `partial` or `deleverage` mode.
+ */
+export interface IPartialContractsStatus {
+  /**
+   * The most severe of the `deployed` statuses of all contracts
+   * and the `registered` statuses of all their credit managers
+   */
+  status: HealthStatusCode;
+  /**
+   * Contracts, one entry per on-chain address
+   */
+  contracts: IPartialContractStatus[];
+  /**
+   * Addresses of credit managers that no partial liquidator contract can serve
+   */
+  unsupportedCreditManagers: Address[];
+}
+
+/**
  * Health response of a liquidator.
  */
 export interface ILiquidatorHealthResponse
@@ -253,6 +342,13 @@ export interface ILiquidatorHealthResponse
    * Present only when the liquidator runs in `deleverage` mode
    */
   deleverage?: IDeleverageStatus;
+  /**
+   * Partial liquidator (or unwinder) contracts, their balances and credit managers.
+   *
+   * Its status contributes to the status of the service.
+   * Present only in `partial` and `deleverage` modes, absent until collected for the first time.
+   */
+  partialContracts?: IPartialContractsStatus;
 }
 
 /**
