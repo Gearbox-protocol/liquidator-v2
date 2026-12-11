@@ -1,7 +1,6 @@
 import {
   type HealthPayload,
   type HealthStatusCode,
-  type HealthStatusValue,
   type ILiquidatorHealthResponse,
   maxHealthStatusCode,
 } from "@gearbox-protocol/cli-utils";
@@ -81,14 +80,6 @@ export default class HealthCheckerService {
     const deleverage = this.deleverage.status;
     const { partialContracts, securitizeHelper } =
       this.liquidator.contractsHealth;
-    const failed = [
-      ...(partialContracts?.contracts ?? []),
-      securitizeHelper,
-    ].filter(c => c?.deployed.status === "alert").length;
-    const failedDeploys: HealthStatusValue<number> = {
-      value: failed,
-      status: failed > 0 ? "alert" : "healthy",
-    };
     return {
       status: maxHealthStatusCode(
         timestampStatus,
@@ -97,14 +88,12 @@ export default class HealthCheckerService {
         deleverage?.status,
         partialContracts?.status,
         securitizeHelper?.deployed.status,
-        failedDeploys.status,
       ),
       network: this.config.network,
       family: "liquidators",
       liquidationMode: this.config.liquidationMode,
       address: this.client.address,
       balance,
-      failedDeploys,
       currentBlock: this.sdk.currentBlock,
       minHealthFactor: this.scanner.minHealthFactor,
       maxHealthFactor: this.scanner.maxHealthFactor,

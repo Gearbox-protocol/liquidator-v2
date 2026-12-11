@@ -149,13 +149,6 @@ export interface IWalletHealthResponse {
    * Absent until the balance is checked for the first time, or when the check is disabled.
    */
   balance?: HealthStatusValue<bigint>;
-  /**
-   * Number of contracts that the service failed to deploy, at startup or later.
-   *
-   * Its status turns to `alert` when the value is above zero.
-   * Absent for services that do not deploy contracts.
-   */
-  failedDeploys?: HealthStatusValue<number>;
 }
 
 /**
@@ -265,7 +258,7 @@ export interface IPartialContractCreditManager {
 }
 
 /**
- * Status of a contract that a liquidator deploys for itself.
+ * Status of a contract that a service deploys for itself.
  */
 export interface IDeployedContractStatus {
   /**
@@ -275,7 +268,7 @@ export interface IDeployedContractStatus {
   /**
    * Whether the contract is deployed.
    *
-   * Its status turns to `alert` when the liquidator tried to deploy the contract and failed.
+   * Its status turns to `alert` when the service tried to deploy the contract and failed.
    */
   deployed: HealthStatusValue<boolean>;
   /**
@@ -378,6 +371,12 @@ export interface IInsolvencyMonitorHealthResponse
    * Its status turns to `alert` when at least one pool failed.
    */
   insolvencyStats: HealthFailureStats;
+  /**
+   * Contract that the monitor deploys to check pools for insolvency.
+   *
+   * Its `deployed` status contributes to the status of the service.
+   */
+  insolvencyMonitorContract: IDeployedContractStatus;
 }
 
 /**
