@@ -8,12 +8,30 @@ import {
   GhoLiquidator_bytecode,
   GhoUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
+import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
+import PartialLiquidatorV310Contract, {
+  type PartialLiquidatorArtifacts,
+} from "./PartialLiquidatorV310Contract.js";
 
-export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
+const ARTIFACTS = {
+  partial: {
+    contractType: "GhoLiquidator",
+    abi: ghoLiquidatorAbi,
+    bytecode: GhoLiquidator_bytecode,
+  },
+  deleverage: {
+    contractType: "GhoUnwinder",
+    abi: ghoUnwinderAbi,
+    bytecode: GhoUnwinder_bytecode,
+  },
+} satisfies PartialLiquidatorArtifacts;
+
+export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract<
+  typeof ARTIFACTS
+> {
   #token: string;
   #flashMinter: Address;
 
@@ -22,7 +40,7 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
    * @param flashMinter
    */
   constructor(token: string, flashMinter: Address) {
-    super(token);
+    super(token, ARTIFACTS);
     this.#token = token;
     this.#flashMinter = flashMinter;
   }
@@ -34,7 +52,7 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
     );
   }
 
-  protected async deploy(): Promise<void> {
+  protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
     const { address: ghoFMTakerAddr } = await this.deployer.ensureExists({
       abi: ghoFmTakerAbi,
       bytecode: GhoFMTaker_bytecode,
@@ -56,16 +74,23 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
       `ensured GhoFMTaker`,
     );
 
-    const liquidatorAddr =
-      this.config.liquidationMode === "deleverage"
-        ? await this.#deployUnwinder(ghoFMTakerAddr)
-        : await this.#deployLiquidator(ghoFMTakerAddr);
+    const liquidator = await this.deployer.ensureExists({
+      abi: this.artifact.abi,
+      bytecode: this.artifact.bytecode,
+      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
+      args: [
+        this.owner,
+        this.#flashMinter,
+        ghoFMTakerAddr,
+        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
+      ],
+    });
 
     const isAllowed = await this.client.pub.readContract({
       address: ghoFMTakerAddr,
       abi: ghoFmTakerAbi,
       functionName: "allowedFMReceiver",
-      args: [liquidatorAddr],
+      args: [liquidator.address],
     });
     this.logger.debug(`checked allowedFMReceiver: ${isAllowed}`);
 
@@ -74,7 +99,7 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         address: ghoFMTakerAddr,
         abi: ghoFmTakerAbi,
         functionName: "setAllowedFMReceiver",
-        args: [liquidatorAddr, true],
+        args: [liquidator.address, true],
       });
       if (receipt.status === "reverted") {
         throw new Error(
@@ -82,52 +107,10 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         );
       }
       this.logger.debug(
-        `set allowed flashloan receiver on FMTaker ${ghoFMTakerAddr} to ${liquidatorAddr} in tx ${receipt.transactionHash}`,
+        `set allowed flashloan receiver on FMTaker ${ghoFMTakerAddr} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
     }
 
-    this.address = liquidatorAddr;
-  }
-
-  async #deployLiquidator(ghoFMTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: ghoLiquidatorAbi,
-      bytecode: GhoLiquidator_bytecode,
-      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
-      args: [
-        this.owner,
-        this.#flashMinter,
-        ghoFMTaker,
-        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
-      ],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`ensured GHOLiquidator at ${address}`);
-    return address;
-  }
-
-  async #deployUnwinder(ghoFMTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: ghoUnwinderAbi,
-      bytecode: GhoUnwinder_bytecode,
-      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
-      args: [
-        this.owner,
-        this.#flashMinter,
-        ghoFMTaker,
-        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
-      ],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`ensured GhoUnwinder at ${address}`);
-    return address;
+    return liquidator;
   }
 }

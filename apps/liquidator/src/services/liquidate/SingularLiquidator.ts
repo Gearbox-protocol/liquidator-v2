@@ -11,12 +11,16 @@ import {
   AddressMap,
   AddressSet,
   type CreditAccountData,
+  chains,
   filterDustUSD,
+  formatBN,
   type MultiCall,
+  NATIVE_ADDRESS,
 } from "@gearbox-protocol/sdk/onchain";
 import {
   type Address,
   erc20Abi,
+  formatEther,
   type Hex,
   type TransactionReceipt,
 } from "viem";
@@ -33,7 +37,6 @@ import {
 import AbstractLiquidator, {
   type LiquidatorBalances,
 } from "./AbstractLiquidator.js";
-import type { DeployReport } from "./DeployReport.js";
 import LiquidationStrategyDeleverage from "./LiquidationStrategyDeleverage.js";
 import LiquidationStrategyFull from "./LiquidationStrategyFull.js";
 import LiquidationStrategyLossPolicy from "./LiquidationStrategyLossPolicy.js";
@@ -44,6 +47,7 @@ import LiquidationStrategyWalletPartial from "./LiquidationStrategyWalletPartial
 import type {
   ILiquidationStrategy,
   ILiquidatorService,
+  LiquidatorContractsHealth,
   MakeLiquidatableResult,
 } from "./types.js";
 
@@ -66,9 +70,6 @@ export default class SingularLiquidator
 {
   @DI.Inject(DI.Whitelist)
   whitelist!: CreditAccountWhitelist;
-
-  @DI.Inject(DI.DeployReport)
-  report!: DeployReport;
 
   #strategies: ILiquidationStrategy[] = [];
 
@@ -124,12 +125,39 @@ export default class SingularLiquidator
     this.logger.info(
       `launching strategies: ${this.#strategies.map(s => s.name).join(", ")}`,
     );
-    await this.report.start();
+    const balanceBefore = await this.client.pub.getBalance({
+      address: this.client.address,
+    });
     // launch consecutively since there might be write transactions (contract deployments)
     for (const s of this.#strategies) {
       await s.launch();
     }
-    await this.report.finish();
+    await this.#logGasSpent(balanceBefore);
+  }
+
+  public override get contractsHealth(): LiquidatorContractsHealth {
+    return Object.assign({}, ...this.#strategies.map(s => s.contractsHealth));
+  }
+
+  /**
+   * Logs how much of the gas token the strategies spent during launch, on contract deploys and their configuration
+   */
+  async #logGasSpent(balanceBefore: bigint): Promise<void> {
+    const balanceAfter = await this.client.pub.getBalance({
+      address: this.client.address,
+    });
+    const spent =
+      balanceBefore > balanceAfter ? balanceBefore - balanceAfter : 0n;
+    const spentUsd =
+      this.sdk.marketRegister.markets[0]?.priceOracle.safeConvertToUSD(
+        NATIVE_ADDRESS,
+        spent,
+      ).value ?? 0n;
+    const { symbol } = chains[this.config.network].nativeCurrency;
+    this.logger.info(
+      { tag: "deploy" },
+      `spent ${formatEther(spent)} ${symbol} (${formatBN(spentUsd, 8)} USD) on liquidator contracts, balance after: ${formatEther(balanceAfter)} ${symbol}`,
+    );
   }
 
   public async syncState(_blockNumber: bigint): Promise<void> {

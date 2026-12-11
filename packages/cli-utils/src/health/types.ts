@@ -265,9 +265,9 @@ export interface IPartialContractCreditManager {
 }
 
 /**
- * Status of a single partial liquidator (or unwinder) contract.
+ * Status of a contract that a liquidator deploys for itself.
  */
-export interface IPartialContractStatus {
+export interface IDeployedContractStatus {
   /**
    * Solidity contract name, e.g. `AaveLiquidator` or `GhoUnwinder`
    */
@@ -282,9 +282,15 @@ export interface IPartialContractStatus {
    * Address of the contract. Absent when the contract is not deployed.
    */
   address?: Address;
+}
+
+/**
+ * Status of a single partial liquidator (or unwinder) contract.
+ */
+export interface IPartialContractStatus extends IDeployedContractStatus {
   /**
    * Balances of the tokens that can accumulate on the contract, zero balances included.
-   * Empty when the contract is not deployed.
+   * Empty when the contract is not deployed, and until the balances are read for the first time.
    */
   balances: ITokenBalance[];
   /**
@@ -346,9 +352,16 @@ export interface ILiquidatorHealthResponse
    * Partial liquidator (or unwinder) contracts, their balances and credit managers.
    *
    * Its status contributes to the status of the service.
-   * Present only in `partial` and `deleverage` modes, absent until collected for the first time.
+   * Present only in `partial` and `deleverage` modes.
    */
   partialContracts?: IPartialContractsStatus;
+  /**
+   * Securitize liquidator helper contract, used to liquidate RWA accounts via stablecoins.
+   *
+   * Its `deployed` status contributes to the status of the service.
+   * Present only when the liquidator runs the RWA strategy.
+   */
+  securitizeHelper?: IDeployedContractStatus;
 }
 
 /**

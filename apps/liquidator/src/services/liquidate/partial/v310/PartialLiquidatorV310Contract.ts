@@ -1,5 +1,9 @@
 import { iPartialLiquidatorAbi } from "@gearbox-protocol/liquidator-contracts/abi";
-import type { PartialStrategyPreview } from "@gearbox-protocol/liquidator-v2-config";
+import type {
+  DeleverageLiquidatorSchema,
+  PartialLiquidatorSchema,
+  PartialStrategyPreview,
+} from "@gearbox-protocol/liquidator-v2-config";
 import { Create2Deployer } from "@gearbox-protocol/sdk/dev";
 import type {
   CreditAccountData,
@@ -13,6 +17,7 @@ import {
   VERSION_RANGE_310,
 } from "@gearbox-protocol/sdk/onchain";
 import {
+  type Abi,
   type Account,
   type Address,
   type Chain,
@@ -29,30 +34,54 @@ import { AbstractPartialLiquidatorContract } from "../AbstractPartialLiquidatorC
 import type { RawPartialLiquidationPreview } from "../types.js";
 import { humanizePreviewPartialLiquidation } from "../utils.js";
 
-export default abstract class PartialLiquidatorV310Contract extends AbstractPartialLiquidatorContract {
+export interface PartialLiquidatorArtifact {
+  /**
+   * Solidity contract name
+   */
+  contractType: string;
+  abi: Abi;
+  bytecode: Hex;
+}
+
+/**
+ * Main contract of a partial liquidator for each liquidation mode that uses one
+ */
+export type PartialLiquidatorArtifacts = Record<
+  (PartialLiquidatorSchema | DeleverageLiquidatorSchema)["liquidationMode"],
+  PartialLiquidatorArtifact
+>;
+
+export default abstract class PartialLiquidatorV310Contract<
+  T extends PartialLiquidatorArtifacts,
+> extends AbstractPartialLiquidatorContract {
   protected readonly deployer: Create2Deployer<Transport, Chain, Account>;
+  /**
+   * Main contract for the current liquidation mode
+   */
+  protected readonly artifact: T[keyof PartialLiquidatorArtifacts];
   #setupComplete = false;
 
-  constructor(name: string) {
+  constructor(name: string, artifacts: T) {
     super(name, 310);
     this.deployer = new Create2Deployer(this.sdk, this.client.wallet);
+    this.artifact = artifacts[this.config.liquidationMode];
+  }
+
+  public get contractType(): string {
+    return this.artifact.contractType;
   }
 
   public serves(cm: CreditSuite): boolean {
     return isVersionRange(cm.router.version, VERSION_RANGE_310);
   }
 
-  public override async queueCreditManagerRegistration(
-    cm: CreditSuite,
-  ): Promise<void> {
-    if (cm.creditFacade.degenNFT === ADDRESS_0X0) {
-      // for midas credit managers, this will return midasGatewayAdapter.receiveGreenlist
-      const openingCalls = await cm.openingCalls();
-      if (openingCalls.length === 0) {
-        return;
-      }
+  protected async needsRegistration(cm: CreditSuite): Promise<boolean> {
+    if (cm.creditFacade.degenNFT !== ADDRESS_0X0) {
+      return true;
     }
-    await super.queueCreditManagerRegistration(cm);
+    // for midas credit managers, this will return midasGatewayAdapter.receiveGreenlist
+    const openingCalls = await cm.openingCalls();
+    return openingCalls.length > 0;
   }
 
   /**
@@ -151,6 +180,7 @@ export default abstract class PartialLiquidatorV310Contract extends AbstractPart
       account: this.client.account,
       abis: [iPartialLiquidatorAbi, errorAbis],
     });
+    this.refreshAfter = 0;
     return { to: this.address, data };
   }
 

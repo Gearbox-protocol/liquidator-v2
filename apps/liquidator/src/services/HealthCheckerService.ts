@@ -16,7 +16,7 @@ import { Logger } from "../log/index.js";
 import version from "../version.js";
 import type Client from "./Client.js";
 import type DeleverageService from "./DeleverageService.js";
-import type { DeployReport } from "./liquidate/index.js";
+import type { ILiquidatorService } from "./liquidate/index.js";
 import type { Scanner } from "./Scanner.js";
 
 @DI.Injectable(DI.HealthChecker)
@@ -39,8 +39,8 @@ export default class HealthCheckerService {
   @DI.Inject(DI.Client)
   client!: Client;
 
-  @DI.Inject(DI.DeployReport)
-  report!: DeployReport;
+  @DI.Inject(DI.Liquidator)
+  liquidator!: ILiquidatorService;
 
   #server?: HealthServer<ILiquidatorHealthResponse>;
 
@@ -79,9 +79,15 @@ export default class HealthCheckerService {
       this.scanner.liquidatableAccounts > 0 ? "alert" : "healthy";
     const balance = this.client.balance;
     const deleverage = this.deleverage.status;
+    const { partialContracts, securitizeHelper } =
+      this.liquidator.contractsHealth;
+    const failed = [
+      ...(partialContracts?.contracts ?? []),
+      securitizeHelper,
+    ].filter(c => c?.deployed.status === "alert").length;
     const failedDeploys: HealthStatusValue<number> = {
-      value: this.report.failed,
-      status: this.report.failed > 0 ? "alert" : "healthy",
+      value: failed,
+      status: failed > 0 ? "alert" : "healthy",
     };
     return {
       status: maxHealthStatusCode(
@@ -89,6 +95,8 @@ export default class HealthCheckerService {
         balance?.status,
         liquidatableStatus,
         deleverage?.status,
+        partialContracts?.status,
+        securitizeHelper?.deployed.status,
         failedDeploys.status,
       ),
       network: this.config.network,
@@ -116,6 +124,8 @@ export default class HealthCheckerService {
         status: liquidatableStatus,
       },
       deleverage,
+      partialContracts,
+      securitizeHelper,
       providers: (
         this.sdk.client as unknown as PublicClient<
           Transport<"revolver", RevolverTransportValue>

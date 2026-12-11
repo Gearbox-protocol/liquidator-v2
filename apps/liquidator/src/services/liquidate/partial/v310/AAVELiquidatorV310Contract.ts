@@ -8,16 +8,34 @@ import {
   AaveLiquidator_bytecode,
   AaveUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
+import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
+import PartialLiquidatorV310Contract, {
+  type PartialLiquidatorArtifacts,
+} from "./PartialLiquidatorV310Contract.js";
 
-export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
+const ARTIFACTS = {
+  partial: {
+    contractType: "AaveLiquidator",
+    abi: aaveLiquidatorAbi,
+    bytecode: AaveLiquidator_bytecode,
+  },
+  deleverage: {
+    contractType: "AaveUnwinder",
+    abi: aaveUnwinderAbi,
+    bytecode: AaveUnwinder_bytecode,
+  },
+} satisfies PartialLiquidatorArtifacts;
+
+export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract<
+  typeof ARTIFACTS
+> {
   #aavePool: Address;
 
   constructor(aavePool: Address) {
-    super("Aave");
+    super("Aave", ARTIFACTS);
     this.#aavePool = aavePool;
   }
 
@@ -35,7 +53,7 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
     }
   }
 
-  protected async deploy(): Promise<void> {
+  protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
     const { address: aaveFlTakerAddr } = await this.deployer.ensureExists({
       abi: aaveFlTakerAbi,
       bytecode: AaveFLTaker_bytecode,
@@ -44,16 +62,18 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
     });
     this.logger.debug(`AaveFLTaker address: ${aaveFlTakerAddr}`);
 
-    const liquidatorAddr =
-      this.config.liquidationMode === "deleverage"
-        ? await this.#deployUnwinder(aaveFlTakerAddr)
-        : await this.#deployLiquidator(aaveFlTakerAddr);
+    const liquidator = await this.deployer.ensureExists({
+      abi: this.artifact.abi,
+      bytecode: this.artifact.bytecode,
+      // constructor(address _owner, address _aavePool, address _aaveFLTaker)
+      args: [this.owner, this.#aavePool, aaveFlTakerAddr],
+    });
 
     const isAllowed = await this.client.pub.readContract({
       address: aaveFlTakerAddr,
       abi: aaveFlTakerAbi,
       functionName: "allowedFLReceiver",
-      args: [liquidatorAddr],
+      args: [liquidator.address],
     });
     this.logger.debug(`allowedFLReceiver check: ${isAllowed}`);
 
@@ -62,7 +82,7 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
         address: aaveFlTakerAddr,
         abi: aaveFlTakerAbi,
         functionName: "setAllowedFLReceiver",
-        args: [liquidatorAddr, true],
+        args: [liquidator.address, true],
       });
       if (receipt.status === "reverted") {
         throw new Error(
@@ -70,42 +90,10 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
         );
       }
       this.logger.debug(
-        `set allowed flashloan receiver on FLTaker ${aaveFlTakerAddr} to ${liquidatorAddr} in tx ${receipt.transactionHash}`,
+        `set allowed flashloan receiver on FLTaker ${aaveFlTakerAddr} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
     }
 
-    this.address = liquidatorAddr;
-  }
-
-  async #deployLiquidator(flTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: aaveLiquidatorAbi,
-      bytecode: AaveLiquidator_bytecode,
-      // constructor(address _owner, address _aavePool, address _aaveFLTaker)
-      args: [this.owner, this.#aavePool, flTaker],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`AaveLiquidator address: ${address}`);
-    return address;
-  }
-
-  async #deployUnwinder(flTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: aaveUnwinderAbi,
-      bytecode: AaveUnwinder_bytecode,
-      // constructor(address _owner, address _aavePool, address _aaveFLTaker)
-      args: [this.owner, this.#aavePool, flTaker],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`AaveUnwinder address: ${address}`);
-    return address;
+    return liquidator;
   }
 }

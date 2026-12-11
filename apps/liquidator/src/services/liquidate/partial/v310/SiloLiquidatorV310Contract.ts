@@ -8,20 +8,38 @@ import {
   SiloLiquidator_bytecode,
   SiloUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
+import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import { hexEq } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
 import { SONIC_USDCE_SILO, SONIC_WS_SILO } from "../constants.js";
-import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
+import PartialLiquidatorV310Contract, {
+  type PartialLiquidatorArtifacts,
+} from "./PartialLiquidatorV310Contract.js";
 
-export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
+const ARTIFACTS = {
+  partial: {
+    contractType: "SiloLiquidator",
+    abi: siloLiquidatorAbi,
+    bytecode: SiloLiquidator_bytecode,
+  },
+  deleverage: {
+    contractType: "SiloUnwinder",
+    abi: siloUnwinderAbi,
+    bytecode: SiloUnwinder_bytecode,
+  },
+} satisfies PartialLiquidatorArtifacts;
+
+export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
+  typeof ARTIFACTS
+> {
   #siloFLTaker: Address | undefined;
 
   constructor() {
-    super("Silo");
+    super("Silo", ARTIFACTS);
   }
 
-  protected async deploy(): Promise<void> {
+  protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
     const { address: siloFLTakerAddr } = await this.deployer.ensureExists({
       abi: siloFlTakerAbi,
       bytecode: SiloFLTaker_bytecode,
@@ -31,10 +49,12 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
     this.logger.debug(`fl taker address: ${siloFLTakerAddr}`);
     this.#siloFLTaker = siloFLTakerAddr;
 
-    const liquidatorAddr =
-      this.config.liquidationMode === "deleverage"
-        ? await this.#deployUnwinder()
-        : await this.#deployLiquidator();
+    const liquidator = await this.deployer.ensureExists({
+      abi: this.artifact.abi,
+      bytecode: this.artifact.bytecode,
+      // constructor(address _owner, address _siloFLTaker)
+      args: [this.owner, this.siloFLTaker],
+    });
 
     // siloFLTaker.setTokenToSilo(tokenTestSuite.addressOf(TOKEN_USDC_e), SONIC_USDCE_SILO);
     // siloFLTaker.setTokenToSilo(tokenTestSuite.addressOf(TOKEN_wS), SONIC_WS_SILO);
@@ -43,7 +63,7 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
       address: this.siloFLTaker,
       abi: siloFlTakerAbi,
       functionName: "allowedFLReceiver",
-      args: [liquidatorAddr],
+      args: [liquidator.address],
     });
     this.logger.debug(`checked allowedFLReceiver: ${isAllowed}`);
 
@@ -52,7 +72,7 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         address: this.siloFLTaker,
         abi: siloFlTakerAbi,
         functionName: "setAllowedFLReceiver",
-        args: [liquidatorAddr, true],
+        args: [liquidator.address, true],
       });
       if (receipt.status === "reverted") {
         throw new Error(
@@ -60,13 +80,13 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         );
       }
       this.logger.debug(
-        `set allowed flashloan receiver on SiloFLTaker ${this.siloFLTaker} to ${liquidatorAddr} in tx ${receipt.transactionHash}`,
+        `set allowed flashloan receiver on SiloFLTaker ${this.siloFLTaker} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
     }
 
     await this.#setTokenToSilo("USDC.e", SONIC_USDCE_SILO);
     await this.#setTokenToSilo("wS", SONIC_WS_SILO);
-    this.address = liquidatorAddr;
+    return liquidator;
   }
 
   async #setTokenToSilo(symbol: string, silo: Address): Promise<void> {
@@ -103,37 +123,5 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
       throw new Error("SiloFLTaker is not deployed");
     }
     return this.#siloFLTaker;
-  }
-
-  async #deployLiquidator(): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: siloLiquidatorAbi,
-      bytecode: SiloLiquidator_bytecode,
-      // constructor(address _owner, address _siloFLTaker)
-      args: [this.owner, this.siloFLTaker],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`SiloLiquidator address: ${address}`);
-    return address;
-  }
-
-  async #deployUnwinder(): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: siloUnwinderAbi,
-      bytecode: SiloUnwinder_bytecode,
-      // constructor(address _owner, address _siloFLTaker)
-      args: [this.owner, this.siloFLTaker],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`SiloUnwinder address: ${address}`);
-    return address;
   }
 }
