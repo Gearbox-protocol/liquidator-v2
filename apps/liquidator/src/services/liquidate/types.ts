@@ -1,3 +1,4 @@
+import type { ILiquidatorHealthResponse } from "@gearbox-protocol/cli-utils";
 import type {
   LiquidationStrategyKind,
   StrategyOutcomes,
@@ -7,7 +8,19 @@ import type {
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import type { Address, Hex, TransactionReceipt } from "viem";
 
+/**
+ * Health of the contracts that liquidation strategies deploy
+ */
+export type LiquidatorContractsHealth = Pick<
+  ILiquidatorHealthResponse,
+  "partialContracts" | "securitizeHelper"
+>;
+
 export interface ILiquidatorService {
+  /**
+   * Health of the contracts deployed by all strategies of the liquidator
+   */
+  readonly contractsHealth: LiquidatorContractsHealth;
   launch: () => Promise<void>;
   syncState: (blockNumber: bigint) => Promise<void>;
   liquidate: (accounts: CreditAccountData[]) => Promise<void>;
@@ -52,6 +65,11 @@ export interface ILiquidationStrategy<
    * strategy. Used to measure liquidator premium in optimistic mode.
    */
   readonly premiumReceiver: Address;
+
+  /**
+   * Health of the contracts that the strategy deploys, absent for strategies without own contracts
+   */
+  readonly contractsHealth?: LiquidatorContractsHealth;
 
   launch: () => Promise<void>;
   syncState: (blockNumber: bigint) => Promise<void>;

@@ -16,11 +16,12 @@ import { type LoweredLTs, OptimisticLTs } from "./OptimisticLTs.js";
 import {
   humanizeOptimalLiquidation,
   type IPartialLiquidatorContract,
-  PartialContractsDeployer,
+  PartialContracts,
 } from "./partial/index.js";
 import type {
   ILiquidationStrategy,
   LiquidationRequest,
+  LiquidatorContractsHealth,
   MakeLiquidatableResult,
 } from "./types.js";
 
@@ -55,20 +56,19 @@ export default abstract class LiquidationStrategyPartialBase<
     return this.client.address;
   }
 
-  #deployer: PartialContractsDeployer;
+  #contracts = new PartialContracts();
   #lts = new OptimisticLTs();
 
-  constructor() {
-    super();
-    this.#deployer = new PartialContractsDeployer(this.sdk);
+  public get contractsHealth(): LiquidatorContractsHealth {
+    return { partialContracts: this.#contracts.status };
   }
 
   public async launch(): Promise<void> {
-    await this.#deployer.syncState();
+    await this.#contracts.syncState();
   }
 
   public async syncState(_blockNumber: bigint): Promise<void> {
-    await this.#deployer.syncState();
+    await this.#contracts.syncState();
   }
 
   public isApplicable(_ca: CreditAccountData, _optimistic: boolean): boolean {
@@ -187,7 +187,7 @@ export default abstract class LiquidationStrategyPartialBase<
   #liquidatorForCA(
     ca: CreditAccountData,
   ): IPartialLiquidatorContract | undefined {
-    return this.#deployer.getLiquidatorForCM(ca.creditManager);
+    return this.#contracts.getLiquidatorForCM(ca.creditManager);
   }
 
   protected ignoreReservePrices(_ca: CreditAccountData): boolean {

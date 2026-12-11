@@ -1,6 +1,9 @@
 import type {
+  IPartialContractStatus,
+  ITokenBalance,
+} from "@gearbox-protocol/cli-utils";
+import type {
   DeleverageLiquidatorSchema,
-  LiqduiatorConfig,
   PartialLiquidatorSchema,
   PartialStrategyPreview,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -8,7 +11,6 @@ import {
   DEFAULT_MIDAS_ADMIN,
   greenlistMidasGateway,
 } from "@gearbox-protocol/sdk/dev";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type {
   CreditAccountData,
   CreditSuite,
@@ -19,16 +21,17 @@ import type {
 import {
   ADDRESS_0X0,
   AddressMap,
+  AddressSet,
   MidasDegenNFT,
   MidasIssuanceVaultAdapterContract,
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
-import { isAddressEqual, parseAbi } from "viem";
+import { erc20Abi, isAddressEqual, parseAbi } from "viem";
 import { DI } from "../../../di.js";
 import type { ILogger } from "../../../log/index.js";
 import type Client from "../../Client.js";
 import type DeleverageService from "../../DeleverageService.js";
-import type { DeployReport } from "../DeployReport.js";
+import { DeployableContract } from "../DeployableContract.js";
 import type { LiquidationRequest } from "../types.js";
 import type {
   IPartialLiquidatorContract,
@@ -37,20 +40,31 @@ import type {
 
 const MGLOBAL_MTOKEN: Address = "0x7433806912Eae67919e66aea853d46Fa0aef98A8";
 
+const REFRESH_INTERVAL = 60 * 60 * 1000;
+
 const abstractLiquidatorAbi = parseAbi([
   "function cmToCA(address creditManager) view returns (address creditAccount)",
 ]);
 
+interface ServedCreditManager {
+  suite: CreditSuite;
+  /**
+   * `cmToCA` as last read, zero address while there is no account
+   */
+  conversionAccount: Address;
+  /**
+   * Registration in the contract is needed and was not attempted yet
+   */
+  pending: boolean;
+  registrationFailed: boolean;
+}
+
 export abstract class AbstractPartialLiquidatorContract
+  extends DeployableContract<
+    PartialLiquidatorSchema | DeleverageLiquidatorSchema
+  >
   implements IPartialLiquidatorContract
 {
-  logger: ILogger;
-
-  @DI.Inject(DI.Config)
-  config!: LiqduiatorConfig<
-    PartialLiquidatorSchema | DeleverageLiquidatorSchema
-  >;
-
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
 
@@ -60,60 +74,69 @@ export abstract class AbstractPartialLiquidatorContract
   @DI.Inject(DI.Deleverage)
   deleverage!: DeleverageService;
 
-  @DI.Inject(DI.DeployReport)
-  protected report!: DeployReport;
-
-  #registeredCMs = new AddressMap<boolean>();
-  #address?: Address;
-  #deployFailed = false;
-  #router: Address;
-  /**
-   * Credit managers for which async write operations (register, etc.) are pending
-   */
-  #pendingCreditManagers: CreditSuite[] = [];
-
-  public readonly name: string;
-  public readonly curator: CuratorName;
   public readonly version: number;
 
-  constructor(
-    name: string,
-    version: number,
-    router: Address,
-    curator: CuratorName,
-  ) {
-    this.name = `${name} ${curator} V${version}`;
-    this.curator = curator;
+  #creditManagers = new AddressMap<ServedCreditManager>();
+  #balances: ITokenBalance[] = [];
+  /**
+   * Time after which `syncState` reads conversion accounts and balances again, zero when the read is due
+   */
+  protected refreshAfter = 0;
+
+  constructor(name: string, version: number) {
+    super(`${name} V${version}`);
     this.version = version;
-    this.#router = router;
-    this.logger = DI.create(DI.Logger, this.name.replaceAll(" ", ""));
   }
 
-  public async queueCreditManagerRegistration(cm: CreditSuite): Promise<void> {
-    this.#pendingCreditManagers.push(cm);
-    this.logger.debug(
-      `queued credit manager ${cm.creditManager.name} (${cm.creditManager.address})`,
-    );
+  /**
+   * Whether credit manager's accounts are liquidated via this contract
+   */
+  public abstract serves(cm: CreditSuite): boolean;
+
+  /**
+   * Whether the credit manager must be registered in the contract before its accounts can be liquidated
+   */
+  protected abstract needsRegistration(cm: CreditSuite): Promise<boolean>;
+
+  public async addCreditManager(cm: CreditSuite): Promise<void> {
+    const { address, name } = cm.creditManager;
+    const pending = await this.needsRegistration(cm);
+    this.#creditManagers.upsert(address, {
+      suite: cm,
+      conversionAccount: ADDRESS_0X0,
+      pending,
+      registrationFailed: false,
+    });
+    if (pending) {
+      this.logger.debug(`queued credit manager ${name} (${address})`);
+    }
   }
 
   public async syncState(): Promise<void> {
-    // failed deploy is not retried until the service is restarted
-    if (this.#deployFailed) {
+    if (!(await this.ensureDeployed())) {
       return;
     }
-    if (!this.isDeployed) {
-      try {
-        await this.deploy();
-      } catch (e) {
-        if (this.config.optimistic) {
-          throw e;
-        }
-        this.#deployFailed = true;
-        this.report.recordFailure(this.name, e);
-        return;
-      }
-    }
     await this.configure();
+    if (!this.config.optimistic && Date.now() >= this.refreshAfter) {
+      await this.#refresh();
+    }
+  }
+
+  public get status(): IPartialContractStatus {
+    return {
+      ...this.deployStatus,
+      balances: this.#balances,
+      creditManagers: this.#creditManagers.values().map(cm => {
+        const registered = cm.conversionAccount !== ADDRESS_0X0;
+        return {
+          address: cm.suite.creditManager.address,
+          registered: {
+            value: registered,
+            status: !registered && cm.registrationFailed ? "alert" : "healthy",
+          },
+        };
+      }),
+    };
   }
 
   /**
@@ -121,51 +144,37 @@ export abstract class AbstractPartialLiquidatorContract
    * Can be called multiple times, each time processes pending credit managers
    */
   protected async configure(): Promise<void> {
-    if (this.#pendingCreditManagers.length === 0) {
+    const pending = this.#creditManagers.values().filter(cm => cm.pending);
+    if (pending.length === 0) {
       return;
     }
-    const creditAccounts = await this.#getLiquidatorAccounts();
+    const accounts = await this.client.pub.multicall({
+      allowFailure: false,
+      contracts: pending.map(cm =>
+        this.#conversionAccount(cm.suite.creditManager.address),
+      ),
+    });
+    this.logger.debug(`loaded ${accounts.length} liquidator credit accounts`);
 
-    for (const cm of this.#pendingCreditManagers) {
-      const { address, name } = cm.creditManager;
-      const ca = creditAccounts.mustGet(address);
-      if (ca === ADDRESS_0X0) {
+    for (const [i, cm] of pending.entries()) {
+      const { name } = cm.suite.creditManager;
+      cm.conversionAccount = accounts[i];
+      if (cm.conversionAccount === ADDRESS_0X0) {
         // liquidator contract must be greenlisted before it opens the conversion account
-        await this.#workaroundMGLOBAL(cm, this.address);
-        const registered = await this.#registerCM(cm);
-        const conversionAccount = registered
-          ? await this.client.pub.readContract(this.#conversionAccount(address))
-          : undefined;
-        this.report.recordCreditManager({
-          creditManager: name,
-          address,
-          contract: this.name,
-          contractAddress: this.address,
-          conversionAccount,
-          registration: registered ? "registered" : "failed",
-        });
+        await this.#workaroundMGLOBAL(cm.suite, this.address);
+        await this.#registerCM(cm);
       } else {
-        this.logger.debug(
-          `credit manager ${name} (${address}) already registered with account ${ca}`,
+        this.logger.info(
+          { tag: "deploy" },
+          `${name} already registered in ${this.name} (${this.address}) with conversion account ${cm.conversionAccount}`,
         );
-        this.#registeredCMs.upsert(address, true);
-        this.report.recordCreditManager({
-          creditManager: name,
-          address,
-          contract: this.name,
-          contractAddress: this.address,
-          conversionAccount: ca,
-          registration: "existing",
-        });
       }
       // now greenlist conversion account for mGLOBAL
-      await this.#workaroundMGLOBAL(cm);
+      await this.#workaroundMGLOBAL(cm.suite);
+      cm.pending = false;
     }
 
-    this.logger.debug(
-      `configured ${this.#pendingCreditManagers.length} credit managers`,
-    );
-    this.#pendingCreditManagers = [];
+    this.logger.debug(`configured ${pending.length} credit managers`);
   }
 
   protected async configureRouterAddress(router: Address): Promise<void> {
@@ -185,26 +194,48 @@ export abstract class AbstractPartialLiquidatorContract
     );
   }
 
-  protected abstract deploy(): Promise<void>;
-
   /**
-   * Returns mapping [Credit Manager Address] => [Address of Partialidator's CA in this CM]
-   * @returns
+   * Reads conversion accounts of credit managers and token balances of the contract in one multicall.
+   * On failure logs a warning and keeps the previous values until the next trigger.
    */
-  async #getLiquidatorAccounts(): Promise<AddressMap<Address>> {
-    const results = await this.client.pub.multicall({
-      allowFailure: false,
-      contracts: this.#pendingCreditManagers.map(cm =>
-        this.#conversionAccount(cm.creditManager.address),
-      ),
-    });
-    this.logger.debug(`loaded ${results.length} liquidator credit accounts`);
-    return new AddressMap(
-      this.#pendingCreditManagers.map((cm, i) => [
-        cm.creditManager.address,
-        results[i],
-      ]),
-    );
+  async #refresh(): Promise<void> {
+    this.refreshAfter = Date.now() + REFRESH_INTERVAL;
+    const creditManagers = this.#creditManagers.values();
+    const tokens = new AddressSet([
+      ...creditManagers.map(cm => cm.suite.underlying),
+      ...this.extraTokens,
+    ]).asArray();
+    try {
+      const results = await this.client.pub.multicall({
+        allowFailure: false,
+        contracts: [
+          ...creditManagers.map(cm =>
+            this.#conversionAccount(cm.suite.creditManager.address),
+          ),
+          ...tokens.map(
+            token =>
+              ({
+                abi: erc20Abi,
+                address: token,
+                functionName: "balanceOf",
+                args: [this.address],
+              }) as const,
+          ),
+        ],
+      });
+      const balances = tokens.map((token, i) => ({
+        token,
+        symbol: this.sdk.tokensMeta.symbol(token),
+        decimals: this.sdk.tokensMeta.decimals(token),
+        balance: results[creditManagers.length + i] as bigint,
+      }));
+      for (const [i, cm] of creditManagers.entries()) {
+        cm.conversionAccount = results[i] as Address;
+      }
+      this.#balances = balances;
+    } catch (e) {
+      this.logger.warn(e, "failed to read conversion accounts and balances");
+    }
   }
 
   #conversionAccount(creditManager: Address) {
@@ -216,9 +247,13 @@ export abstract class AbstractPartialLiquidatorContract
     } as const;
   }
 
-  async #registerCM(cm: CreditSuite): Promise<boolean> {
-    const { address, name } = cm.creditManager;
-    const openingCalls = await cm.openingCalls();
+  /**
+   * Sends `registerCM` and records the outcome on the credit manager.
+   * A failed registration is logged and not retried until restart.
+   */
+  async #registerCM(cm: ServedCreditManager): Promise<void> {
+    const { address, name } = cm.suite.creditManager;
+    const openingCalls = await cm.suite.openingCalls();
     try {
       this.logger.debug(
         `need to register credit manager ${name} (${address}) with ${openingCalls.length} opening calls`,
@@ -239,15 +274,22 @@ export abstract class AbstractPartialLiquidatorContract
       this.logger.debug(
         `registered credit manager ${name} (${address}) in tx ${receipt.transactionHash}`,
       );
-      this.#registeredCMs.upsert(address, true);
-      return true;
     } catch (e) {
+      cm.registrationFailed = true;
       this.logger.error(
-        `failed to register credit manager ${name} (${address}): ${e}`,
+        { tag: "deploy" },
+        `failed to register ${name} in ${this.name} (${this.address}): ${e}`,
       );
-      this.#registeredCMs.upsert(address, false);
-      return false;
+      return;
     }
+    cm.conversionAccount = await this.client.pub.readContract(
+      this.#conversionAccount(address),
+    );
+    this.refreshAfter = 0;
+    this.logger.info(
+      { tag: "deploy" },
+      `registered ${name} in ${this.name} (${this.address}) with conversion account ${cm.conversionAccount}`,
+    );
   }
 
   /**
@@ -321,13 +363,16 @@ export abstract class AbstractPartialLiquidatorContract
   ): Promise<LiquidationRequest>;
 
   /**
+   * Tokens other than underlyings of credit managers that can accumulate on the contract
+   */
+  protected get extraTokens(): Address[] {
+    return [];
+  }
+
+  /**
    * Returns partial liquidation bot, or deleverage bot
    */
   protected abstract get partialLiquidationBot(): Address;
-
-  public get envVariables(): Record<string, string> {
-    return {};
-  }
 
   /**
    * Returns HF that credit account should have after deleverage or partial liquidation
@@ -356,26 +401,6 @@ export abstract class AbstractPartialLiquidatorContract
         : optimalHF;
     }
     throw new Error("invalid liquidation mode");
-  }
-
-  protected set address(value: Address) {
-    this.#address = value;
-    this.logger.debug(`partial liquidator contract address: ${this.#address}`);
-  }
-
-  public get address(): Address {
-    if (!this.#address) {
-      throw new Error(`liquidator contract address not set for ${this.name}`);
-    }
-    return this.#address;
-  }
-
-  protected get isDeployed(): boolean {
-    return !!this.#address;
-  }
-
-  protected get router(): Address {
-    return this.#router;
   }
 
   protected get owner(): Address {

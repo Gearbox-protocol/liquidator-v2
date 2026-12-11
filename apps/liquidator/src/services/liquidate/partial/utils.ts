@@ -1,10 +1,9 @@
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type {
   CreditSuite,
   OptimalPartialLiquidation,
   PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
-import { formatBN, getCuratorName } from "@gearbox-protocol/sdk/onchain";
+import { formatBN } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "abitype";
 
 export function humanizeOptimalLiquidation(
@@ -51,14 +50,4 @@ export function humanizePreviewPartialLiquidation(
     }),
     slippage: slippage.toString(),
   };
-}
-
-export function mustGetCuratorName(cm: CreditSuite): CuratorName {
-  const curator = getCuratorName(cm.marketConfigurator.address, cm.networkType);
-  if (!curator) {
-    throw new Error(
-      `unknown market configurator ${cm.marketConfigurator.address} on ${cm.networkType}`,
-    );
-  }
-  return curator;
 }

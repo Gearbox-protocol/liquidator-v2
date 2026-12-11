@@ -27,10 +27,14 @@ import {
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
-import { RWAContractsDeployer, resolveRWAContext } from "./rwa/index.js";
+import {
+  resolveRWAContext,
+  SecuritizeLiquidatorHelperContract,
+} from "./rwa/index.js";
 import type {
   ILiquidationStrategy,
   LiquidationRequest,
+  LiquidatorContractsHealth,
   MakeLiquidatableResult,
 } from "./types.js";
 
@@ -55,12 +59,7 @@ export default class LiquidationStrategyRWAViaStablecoins
 
   public readonly kind = "rwa-via-stablecoins" as const;
 
-  #deployer: RWAContractsDeployer;
-
-  constructor() {
-    super();
-    this.#deployer = new RWAContractsDeployer(this.sdk);
-  }
+  #helper = new SecuritizeLiquidatorHelperContract();
 
   public get name(): string {
     return "rwa-via-stablecoins";
@@ -70,14 +69,21 @@ export default class LiquidationStrategyRWAViaStablecoins
     return this.client.address;
   }
 
+  public get contractsHealth(): LiquidatorContractsHealth {
+    return { securitizeHelper: this.#helper.deployStatus };
+  }
+
   public async launch(): Promise<void> {
-    await this.#deployer.syncState();
+    if (this.sdk.rwa.factories.length === 0) {
+      return;
+    }
+    await this.#helper.ensureDeployed();
   }
 
   public async syncState(_blockNumber: bigint): Promise<void> {}
 
   public isApplicable(ca: CreditAccountData, _optimistic: boolean): boolean {
-    if (!this.#deployer.isDeployed) {
+    if (!this.#helper.isDeployed) {
       return false;
     }
     const ctx = resolveRWAContext(this.sdk, ca, this.logger);
@@ -280,7 +286,7 @@ export default class LiquidationStrategyRWAViaStablecoins
       const { result: canLiquidate } = await this.client.pub.simulateContract({
         account: this.client.account,
         abi: [...securitizeLiquidatorHelperAbi, ...errorAbis],
-        address: this.#deployer.address,
+        address: this.#helper.address,
         functionName: "canLiquidateViaStablecoins",
         args: [ca.creditAccount, redemptionGateway, priceUpdates],
       });
@@ -311,7 +317,7 @@ export default class LiquidationStrategyRWAViaStablecoins
     account: CreditAccountData,
     preview: RwaStrategyPreview,
   ): Promise<LiquidationRequest> {
-    const to = this.#deployer.address;
+    const to = this.#helper.address;
     const data = encodeFunctionData({
       abi: securitizeLiquidatorHelperAbi,
       functionName: "liquidateViaStablecoins",

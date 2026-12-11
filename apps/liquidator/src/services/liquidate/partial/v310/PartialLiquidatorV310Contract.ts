@@ -1,21 +1,30 @@
 import { iPartialLiquidatorAbi } from "@gearbox-protocol/liquidator-contracts/abi";
-import type { PartialStrategyPreview } from "@gearbox-protocol/liquidator-v2-config";
+import type {
+  DeleverageLiquidatorSchema,
+  PartialLiquidatorSchema,
+  PartialStrategyPreview,
+} from "@gearbox-protocol/liquidator-v2-config";
 import { Create2Deployer } from "@gearbox-protocol/sdk/dev";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type {
   CreditAccountData,
   CreditSuite,
   OptimalPartialLiquidation,
   PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
-import { ADDRESS_0X0, hexEq } from "@gearbox-protocol/sdk/onchain";
 import {
+  ADDRESS_0X0,
+  isVersionRange,
+  VERSION_RANGE_310,
+} from "@gearbox-protocol/sdk/onchain";
+import {
+  type Abi,
   type Account,
   type Address,
   type Chain,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
+  isAddressEqual,
   parseAbi,
   type Transport,
 } from "viem";
@@ -25,26 +34,54 @@ import { AbstractPartialLiquidatorContract } from "../AbstractPartialLiquidatorC
 import type { RawPartialLiquidationPreview } from "../types.js";
 import { humanizePreviewPartialLiquidation } from "../utils.js";
 
-export default abstract class PartialLiquidatorV310Contract extends AbstractPartialLiquidatorContract {
+export interface PartialLiquidatorArtifact {
+  /**
+   * Solidity contract name
+   */
+  contractType: string;
+  abi: Abi;
+  bytecode: Hex;
+}
+
+/**
+ * Main contract of a partial liquidator for each liquidation mode that uses one
+ */
+export type PartialLiquidatorArtifacts = Record<
+  (PartialLiquidatorSchema | DeleverageLiquidatorSchema)["liquidationMode"],
+  PartialLiquidatorArtifact
+>;
+
+export default abstract class PartialLiquidatorV310Contract<
+  T extends PartialLiquidatorArtifacts,
+> extends AbstractPartialLiquidatorContract {
   protected readonly deployer: Create2Deployer<Transport, Chain, Account>;
+  /**
+   * Main contract for the current liquidation mode
+   */
+  protected readonly artifact: T[keyof PartialLiquidatorArtifacts];
   #setupComplete = false;
 
-  constructor(name: string, router: Address, curator: CuratorName) {
-    super(name, 310, router, curator);
+  constructor(name: string, artifacts: T) {
+    super(name, 310);
     this.deployer = new Create2Deployer(this.sdk, this.client.wallet);
+    this.artifact = artifacts[this.config.liquidationMode];
   }
 
-  public override async queueCreditManagerRegistration(
-    cm: CreditSuite,
-  ): Promise<void> {
-    if (cm.creditFacade.degenNFT === ADDRESS_0X0) {
-      // for midas credit managers, this will return midasGatewayAdapter.receiveGreenlist
-      const openingCalls = await cm.openingCalls();
-      if (openingCalls.length === 0) {
-        return;
-      }
+  public get contractType(): string {
+    return this.artifact.contractType;
+  }
+
+  public serves(cm: CreditSuite): boolean {
+    return isVersionRange(cm.router.version, VERSION_RANGE_310);
+  }
+
+  protected async needsRegistration(cm: CreditSuite): Promise<boolean> {
+    if (cm.creditFacade.degenNFT !== ADDRESS_0X0) {
+      return true;
     }
-    await super.queueCreditManagerRegistration(cm);
+    // for midas credit managers, this will return midasGatewayAdapter.receiveGreenlist
+    const openingCalls = await cm.openingCalls();
+    return openingCalls.length > 0;
   }
 
   /**
@@ -52,7 +89,7 @@ export default abstract class PartialLiquidatorV310Contract extends AbstractPart
    */
   protected override async configure(): Promise<void> {
     // call this only once at startup
-    // in theory, sdk router (which is passed as constructor arg) can change during runtime
+    // in theory, sdk router can change during runtime
     // but it's very rare thing and it'll be breaking anyway, most likely
     if (!this.#setupComplete) {
       const currentRouter = await this.client.pub.readContract({
@@ -60,12 +97,13 @@ export default abstract class PartialLiquidatorV310Contract extends AbstractPart
         address: this.address,
         functionName: "router",
       });
+      const router = this.router;
 
-      if (!hexEq(currentRouter, this.router)) {
+      if (!isAddressEqual(currentRouter, router)) {
         this.logger.warn(
-          `need to update router from ${currentRouter} to ${this.router}`,
+          `need to update router from ${currentRouter} to ${router}`,
         );
-        await this.configureRouterAddress(this.router);
+        await this.configureRouterAddress(router);
       }
       this.#setupComplete = true;
     }
@@ -142,7 +180,12 @@ export default abstract class PartialLiquidatorV310Contract extends AbstractPart
       account: this.client.account,
       abis: [iPartialLiquidatorAbi, errorAbis],
     });
+    this.refreshAfter = 0;
     return { to: this.address, data };
+  }
+
+  protected get router(): Address {
+    return this.sdk.routerFor(VERSION_RANGE_310).address;
   }
 
   protected get partialLiquidationBot(): Address {

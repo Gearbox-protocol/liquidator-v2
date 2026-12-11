@@ -19,6 +19,7 @@ import { ServiceStartedNotification } from "../notifier/index.js";
 import type { IOptimisticOutputWriter } from "../output/index.js";
 import AccountHelper from "./AccountHelper.js";
 import type { OptimisticResults } from "./OptimisiticResults.js";
+import type { LiquidatorContractsHealth } from "./types.js";
 
 export interface LiquidatorBalances {
   /**
@@ -59,6 +60,10 @@ export default abstract class AbstractLiquidator<
   errorHandler!: ErrorHandler;
 
   skipList = new Set<Address>();
+
+  public get contractsHealth(): LiquidatorContractsHealth {
+    return {};
+  }
 
   public async launch(asFallback?: boolean): Promise<void> {
     if (!asFallback) {

@@ -8,74 +8,51 @@ import {
   GhoLiquidator_bytecode,
   GhoUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
+import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
+import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-import { FLASH_MINTERS } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
-import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
+import PartialLiquidatorV310Contract, {
+  type PartialLiquidatorArtifacts,
+} from "./PartialLiquidatorV310Contract.js";
 
-type GhoLiquidatorToken = "DOLA" | "GHO" | "NECT";
+const ARTIFACTS = {
+  partial: {
+    contractType: "GhoLiquidator",
+    abi: ghoLiquidatorAbi,
+    bytecode: GhoLiquidator_bytecode,
+  },
+  deleverage: {
+    contractType: "GhoUnwinder",
+    abi: ghoUnwinderAbi,
+    bytecode: GhoUnwinder_bytecode,
+  },
+} satisfies PartialLiquidatorArtifacts;
 
-export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
-  #token: GhoLiquidatorToken;
+export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract<
+  typeof ARTIFACTS
+> {
+  #token: string;
   #flashMinter: Address;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): GHOLiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    const symbol = cm.sdk.tokensMeta.symbol(cm.underlying);
-    const flashMinter = FLASH_MINTERS[cm.networkType]?.[symbol];
-    if (!flashMinter) {
-      return undefined;
-    }
-    switch (symbol) {
-      case "GHO":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "GHO",
-          flashMinter,
-        );
-      case "DOLA":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "DOLA",
-          flashMinter,
-        );
-      case "NECT":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "NECT",
-          flashMinter,
-        );
-    }
-    return undefined;
-  }
-
-  constructor(
-    router: Address,
-    curator: CuratorName,
-    token: GhoLiquidatorToken,
-    flashMinter: Address,
-  ) {
-    super(token, router, curator);
+  /**
+   * @param token Symbol of the flash-minted token, which is also the underlying of served credit managers
+   * @param flashMinter
+   */
+  constructor(token: string, flashMinter: Address) {
+    super(token, ARTIFACTS);
     this.#token = token;
     this.#flashMinter = flashMinter;
   }
 
-  protected async deploy(): Promise<void> {
+  public override serves(cm: CreditSuite): boolean {
+    return (
+      super.serves(cm) &&
+      this.sdk.tokensMeta.symbol(cm.underlying) === this.#token
+    );
+  }
+
+  protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
     const { address: ghoFMTakerAddr } = await this.deployer.ensureExists({
       abi: ghoFmTakerAbi,
       bytecode: GhoFMTaker_bytecode,
@@ -97,16 +74,23 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
       `ensured GhoFMTaker`,
     );
 
-    const liquidatorAddr =
-      this.config.liquidationMode === "deleverage"
-        ? await this.#deployUnwinder(ghoFMTakerAddr)
-        : await this.#deployLiquidator(ghoFMTakerAddr);
+    const liquidator = await this.deployer.ensureExists({
+      abi: this.artifact.abi,
+      bytecode: this.artifact.bytecode,
+      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
+      args: [
+        this.owner,
+        this.#flashMinter,
+        ghoFMTakerAddr,
+        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
+      ],
+    });
 
     const isAllowed = await this.client.pub.readContract({
       address: ghoFMTakerAddr,
       abi: ghoFmTakerAbi,
       functionName: "allowedFMReceiver",
-      args: [liquidatorAddr],
+      args: [liquidator.address],
     });
     this.logger.debug(`checked allowedFMReceiver: ${isAllowed}`);
 
@@ -115,7 +99,7 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         address: ghoFMTakerAddr,
         abi: ghoFmTakerAbi,
         functionName: "setAllowedFMReceiver",
-        args: [liquidatorAddr, true],
+        args: [liquidator.address, true],
       });
       if (receipt.status === "reverted") {
         throw new Error(
@@ -123,52 +107,10 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
         );
       }
       this.logger.debug(
-        `set allowed flashloan receiver on FMTaker ${ghoFMTakerAddr} to ${liquidatorAddr} in tx ${receipt.transactionHash}`,
+        `set allowed flashloan receiver on FMTaker ${ghoFMTakerAddr} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
     }
 
-    this.address = liquidatorAddr;
-  }
-
-  async #deployLiquidator(ghoFMTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: ghoLiquidatorAbi,
-      bytecode: GhoLiquidator_bytecode,
-      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
-      args: [
-        this.owner,
-        this.#flashMinter,
-        ghoFMTaker,
-        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
-      ],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`ensured GHOLiquidator at ${address}`);
-    return address;
-  }
-
-  async #deployUnwinder(ghoFMTaker: Address): Promise<Address> {
-    const { address, hash } = await this.deployer.ensureExists({
-      abi: ghoUnwinderAbi,
-      bytecode: GhoUnwinder_bytecode,
-      // constructor(address _owner, address _ghoFlashMinter, address _ghoFMTaker, address _gho)
-      args: [
-        this.owner,
-        this.#flashMinter,
-        ghoFMTaker,
-        this.sdk.tokensMeta.mustFindBySymbol(this.#token).addr,
-      ],
-    });
-    this.report.recordContract({
-      name: this.name,
-      address,
-      deployed: !!hash,
-    });
-    this.logger.debug(`ensured GhoUnwinder at ${address}`);
-    return address;
+    return liquidator;
   }
 }

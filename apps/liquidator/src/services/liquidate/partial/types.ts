@@ -1,3 +1,4 @@
+import type { IPartialContractStatus } from "@gearbox-protocol/cli-utils";
 import type { PartialStrategyPreview } from "@gearbox-protocol/liquidator-v2-config";
 import type {
   CreditAccountData,
@@ -20,16 +21,26 @@ export interface IPartialLiquidatorContract {
   address: Address;
   name: string;
   version: number;
-  envVariables: Record<string, string>;
   /**
-   * Queues credit manager that uses this partial lqiuidation/deleverage contract for registration
-   * Registraction will be performed during next syncState
+   * Whether credit manager's accounts are liquidated via this contract
    * @param cm
    */
-  queueCreditManagerRegistration: (cm: CreditSuite) => Promise<void>;
+  serves: (cm: CreditSuite) => boolean;
+  /**
+   * Deploy status of the contract, its token balances and credit managers.
+   * Balances and conversion accounts are as last read by syncState.
+   */
+  status: IPartialContractStatus;
+  /**
+   * Adds credit manager that uses this partial liquidation/deleverage contract
+   * If the credit manager needs registration, it will be performed during next syncState
+   * @param cm
+   */
+  addCreditManager: (cm: CreditSuite) => Promise<void>;
   /**
    * Performs all actions necessary to make the contract ready for use
    * This includes deploying contracts if necessary, setting router, registering credit managers, etc.
+   * Also re-reads token balances and conversion accounts when they are out of date
    */
   syncState: () => Promise<void>;
   /**
@@ -59,8 +70,4 @@ export interface IPartialLiquidatorContract {
     account: CreditAccountData,
     preview: PartialStrategyPreview<bigint>,
   ) => Promise<LiquidationRequest>;
-}
-
-export interface IPartialLiqudatorContractFactory {
-  tryAttach: (cm: CreditSuite) => IPartialLiquidatorContract | undefined;
 }
