@@ -69,6 +69,17 @@ export const CommonSchema = z.object({
     env: "WHITELIST_URL",
   }),
   /**
+   * Full URL of the opening signer aggregate endpoint, used to approve opening of
+   * liquidator contract accounts on credit managers with signature degen NFT.
+   * Uses default value from SDK if not specified
+   */
+  openingSignerUrl: z.url().optional().register(zommandRegistry, {
+    flags: "--opening-signer-url <url>",
+    description:
+      "Full URL of the opening signer endpoint, used to register liquidator contracts in credit managers with signature degen NFT. Uses default value from SDK if not specified",
+    env: "OPENING_SIGNER_URL",
+  }),
+  /**
    * Static (hard) whitelist that prevents liquidation entirely.
    * Entries can be credit account, credit manager or token addresses.
    */

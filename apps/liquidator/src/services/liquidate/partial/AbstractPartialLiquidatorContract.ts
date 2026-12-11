@@ -8,9 +8,14 @@ import type {
   PartialStrategyPreview,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
+  openingSignatureParams,
+  signatureDegenNFTAbi,
+} from "@gearbox-protocol/sdk/abi/signatureDegenNFT";
+import {
   DEFAULT_MIDAS_ADMIN,
   greenlistMidasGateway,
 } from "@gearbox-protocol/sdk/dev";
+import { requestOpeningData } from "@gearbox-protocol/sdk/offchain";
 import type {
   CreditAccountData,
   CreditSuite,
@@ -22,11 +27,12 @@ import {
   ADDRESS_0X0,
   AddressMap,
   AddressSet,
+  DEGEN_NFT_SIGNATURE,
   MidasDegenNFT,
   MidasIssuanceVaultAdapterContract,
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
-import { erc20Abi, isAddressEqual, parseAbi } from "viem";
+import { decodeAbiParameters, erc20Abi, isAddressEqual, parseAbi } from "viem";
 import { DI } from "../../../di.js";
 import type { ILogger } from "../../../log/index.js";
 import type Client from "../../Client.js";
@@ -159,19 +165,28 @@ export abstract class AbstractPartialLiquidatorContract
     for (const [i, cm] of pending.entries()) {
       const { name } = cm.suite.creditManager;
       cm.conversionAccount = accounts[i];
-      if (cm.conversionAccount === ADDRESS_0X0) {
-        // liquidator contract must be greenlisted before it opens the conversion account
-        await this.#workaroundMGLOBAL(cm.suite, this.address);
-        await this.#registerCM(cm);
-      } else {
-        this.logger.info(
+      try {
+        if (cm.conversionAccount === ADDRESS_0X0) {
+          // liquidator contract must be greenlisted before it opens the conversion account
+          await this.#workaroundMGLOBAL(cm.suite, this.address);
+          await this.#registerCM(cm);
+        } else {
+          this.logger.info(
+            { tag: "deploy" },
+            `${name} already registered in ${this.name} (${this.address}) with conversion account ${cm.conversionAccount}`,
+          );
+        }
+        // now greenlist conversion account for mGLOBAL
+        await this.#workaroundMGLOBAL(cm.suite);
+      } catch (e) {
+        cm.registrationFailed = true;
+        this.logger.error(
           { tag: "deploy" },
-          `${name} already registered in ${this.name} (${this.address}) with conversion account ${cm.conversionAccount}`,
+          `failed to configure ${name} in ${this.name} (${this.address}): ${e}`,
         );
+      } finally {
+        cm.pending = false;
       }
-      // now greenlist conversion account for mGLOBAL
-      await this.#workaroundMGLOBAL(cm.suite);
-      cm.pending = false;
     }
 
     this.logger.debug(`configured ${pending.length} credit managers`);
@@ -248,13 +263,14 @@ export abstract class AbstractPartialLiquidatorContract
   }
 
   /**
-   * Sends `registerCM` and records the outcome on the credit manager.
+   * Approves opening on signature degen NFT if necessary, sends `registerCM` and records the outcome on the credit manager.
    * A failed registration is logged and not retried until restart.
    */
   async #registerCM(cm: ServedCreditManager): Promise<void> {
     const { address, name } = cm.suite.creditManager;
-    const openingCalls = await cm.suite.openingCalls();
     try {
+      await this.#approveOpening(cm.suite);
+      const openingCalls = await cm.suite.openingCalls();
       this.logger.debug(
         `need to register credit manager ${name} (${address}) with ${openingCalls.length} opening calls`,
       );
@@ -289,6 +305,53 @@ export abstract class AbstractPartialLiquidatorContract
     this.logger.info(
       { tag: "deploy" },
       `registered ${name} in ${this.name} (${this.address}) with conversion account ${cm.conversionAccount}`,
+    );
+  }
+
+  /**
+   * If credit facade has signature degen NFT, sends `approveOpening` to it,
+   * so that this contract can open its conversion account in `registerCM`
+   */
+  async #approveOpening(cm: CreditSuite): Promise<void> {
+    const { address, name } = cm.creditManager;
+    const { degenNFT } = cm.creditFacade;
+    if (!degenNFT) {
+      return;
+    }
+    const type = degenNFT.contractType ?? (await degenNFT.loadContractType());
+    if (type !== DEGEN_NFT_SIGNATURE) {
+      return;
+    }
+    this.logger.debug(
+      `requesting opening signatures for ${name} (${address}) on signature degen NFT ${degenNFT.address}`,
+    );
+    const degenNFTData = await requestOpeningData(
+      {
+        chainId: this.sdk.chainId,
+        creditManager: address,
+        accountOwner: this.address,
+      },
+      this.config.openingSignerUrl,
+    );
+    const tx = await this.sdk.accounts.approveOpening({
+      creditManager: address,
+      accountOwner: this.address,
+      degenNFTData,
+    });
+    const receipt = await this.client.simulateAndWrite({
+      abi: signatureDegenNFTAbi,
+      address: tx.to,
+      functionName: "approveOpening",
+      args: decodeAbiParameters(openingSignatureParams, degenNFTData),
+    });
+    if (receipt.status === "reverted") {
+      throw new Error(
+        `SignatureDegenNFT.approveOpening reverted: ${receipt.transactionHash}`,
+      );
+    }
+    this.logger.info(
+      { tag: "deploy" },
+      `approved opening for ${name} (${address}) on degen NFT ${tx.to} in tx ${receipt.transactionHash}`,
     );
   }
 

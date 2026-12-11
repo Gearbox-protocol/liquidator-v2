@@ -76,7 +76,7 @@ export default abstract class PartialLiquidatorV310Contract<
   }
 
   protected async needsRegistration(cm: CreditSuite): Promise<boolean> {
-    if (cm.creditFacade.degenNFT !== ADDRESS_0X0) {
+    if (cm.creditFacade.degenNFT) {
       return true;
     }
     // for midas credit managers, this will return midasGatewayAdapter.receiveGreenlist
