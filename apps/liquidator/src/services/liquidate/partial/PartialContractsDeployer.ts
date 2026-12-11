@@ -3,10 +3,8 @@ import type { Address } from "viem";
 import { DI } from "../../../di.js";
 import { type ILogger, Logger } from "../../../log/index.js";
 import type { DeployReport } from "../DeployReport.js";
-import type {
-  IPartialLiqudatorContractFactory,
-  IPartialLiquidatorContract,
-} from "./types.js";
+import { AAVE_V3_LENDING_POOL, FLASH_MINTERS, MORPHO } from "./constants.js";
+import type { IPartialLiquidatorContract } from "./types.js";
 import {
   AAVELiquidatorV310Contract,
   AaveFrxUSDLiquidatorV310Contract,
@@ -14,14 +12,6 @@ import {
   MorphoLiquidatorV310Contract,
   SiloLiquidatorV310Contract,
 } from "./v310/index.js";
-
-const FACTORIES: IPartialLiqudatorContractFactory[] = [
-  AAVELiquidatorV310Contract,
-  AaveFrxUSDLiquidatorV310Contract,
-  GHOLiquidatorV310Contract,
-  MorphoLiquidatorV310Contract,
-  SiloLiquidatorV310Contract,
-];
 
 export class PartialContractsDeployer extends SDKConstruct {
   @Logger("PartialContractsDeployer")
@@ -31,61 +21,56 @@ export class PartialContractsDeployer extends SDKConstruct {
   @DI.Inject(DI.DeployReport)
   report!: DeployReport;
   /**
-   * mapping of credit manager address to deployed partial liquidator
+   * all contracts that can be used on this network, one instance per on-chain address
+   */
+  #contracts?: IPartialLiquidatorContract[];
+  /**
+   * mapping of credit manager address to partial liquidator that serves it
    */
   #liquidatorForCM = new AddressMap<IPartialLiquidatorContract>();
-  /**
-   * deduplicate liquidator contracts by name
-   **/
-  #uniqueContracts: Record<string, IPartialLiquidatorContract> = {};
 
   public async syncState(): Promise<void> {
-    await this.#createInstances();
-    for (const contract of this.#liquidatorForCM.values()) {
+    await this.#assignCreditManagers();
+    // contract without credit managers is not deployed
+    for (const contract of new Set(this.#liquidatorForCM.values())) {
       await contract.syncState();
     }
   }
 
-  async #createInstances(): Promise<void> {
+  /**
+   * Finds the contract that serves each credit manager not seen before and queues its registration there.
+   * Credit managers that no contract serves are checked again on next sync.
+   */
+  async #assignCreditManagers(): Promise<void> {
+    // created once on first sync: contracts need wallet client, which is not available in constructor
+    const contracts = this.#createContracts();
+
     for (const cm of this.sdk.marketRegister.creditManagers) {
       if (this.#liquidatorForCM.has(cm.creditManager.address)) {
         continue;
       }
-      const symbol = cm.sdk.tokensMeta.symbol(cm.underlying);
       this.logger?.debug(
         {
           manager: cm.creditManager.name,
-          underlying: symbol,
+          underlying: cm.sdk.tokensMeta.symbol(cm.underlying),
           facadeVersion: cm.creditFacade.version,
           routerVersion: cm.router.version,
         },
-        "creating partial liquidator contract",
+        "looking for partial liquidator contract",
       );
-      let liquidatorForCM: IPartialLiquidatorContract | undefined;
-
-      for (const f of FACTORIES) {
-        const liquidator = f.tryAttach(cm);
-        if (liquidator) {
-          if (liquidatorForCM) {
-            throw new Error(
-              `multiple liquidators found for credit manager ${this.labelAddress(cm.creditManager.address)}: ${liquidator.name} and ${liquidatorForCM.name}`,
-            );
-          }
-          liquidatorForCM = liquidator;
-          // check all factories to make sure it will throw in case of multiple liquidators
-        }
+      const serving = contracts.filter(c => c.serves(cm));
+      if (serving.length > 1) {
+        throw new Error(
+          `multiple liquidators found for credit manager ${this.labelAddress(cm.creditManager.address)}: ${serving.map(c => c.name).join(" and ")}`,
+        );
       }
+      const [liquidator] = serving;
 
-      if (liquidatorForCM) {
-        liquidatorForCM =
-          this.#uniqueContracts[liquidatorForCM.name] ?? liquidatorForCM;
-        this.#uniqueContracts[liquidatorForCM.name] = liquidatorForCM;
-        await this.#uniqueContracts[
-          liquidatorForCM.name
-        ].queueCreditManagerRegistration(cm);
-        this.#liquidatorForCM.upsert(cm.creditManager.address, liquidatorForCM);
+      if (liquidator) {
+        await liquidator.queueCreditManagerRegistration(cm);
+        this.#liquidatorForCM.upsert(cm.creditManager.address, liquidator);
         this.logger?.debug(
-          `will use partial liquidator contract for ${cm.creditManager.name}: ${liquidatorForCM.name}`,
+          `will use partial liquidator contract for ${cm.creditManager.name}: ${liquidator.name}`,
         );
       } else {
         this.logger?.warn(
@@ -98,6 +83,42 @@ export class PartialContractsDeployer extends SDKConstruct {
         });
       }
     }
+  }
+
+  /**
+   * On first call, creates one instance for each partial liquidator contract that can be used on this network.
+   * Nothing is deployed here, see {@link IPartialLiquidatorContract.syncState}
+   */
+  #createContracts(): IPartialLiquidatorContract[] {
+    if (this.#contracts) {
+      return this.#contracts;
+    }
+    this.#contracts = [];
+
+    const aavePool = AAVE_V3_LENDING_POOL[this.sdk.networkType];
+    if (aavePool) {
+      this.#contracts.push(new AAVELiquidatorV310Contract(aavePool));
+      // AaveFrxUSDLiquidator has mainnet token and curve pool addresses hardcoded
+      if (this.sdk.networkType === "Mainnet") {
+        this.#contracts.push(new AaveFrxUSDLiquidatorV310Contract(aavePool));
+      }
+    }
+
+    const flashMinters = FLASH_MINTERS[this.sdk.networkType] ?? {};
+    for (const [token, flashMinter] of Object.entries(flashMinters)) {
+      this.#contracts.push(new GHOLiquidatorV310Contract(token, flashMinter));
+    }
+
+    const morpho = MORPHO[this.sdk.networkType];
+    if (morpho) {
+      this.#contracts.push(new MorphoLiquidatorV310Contract(morpho));
+    }
+
+    if (this.sdk.networkType === "Sonic") {
+      this.#contracts.push(new SiloLiquidatorV310Contract());
+    }
+
+    return this.#contracts;
   }
 
   public getLiquidatorForCM(

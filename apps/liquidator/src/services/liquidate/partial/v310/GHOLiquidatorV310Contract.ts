@@ -8,71 +8,30 @@ import {
   GhoLiquidator_bytecode,
   GhoUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
+import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-import { FLASH_MINTERS } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
 import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
 
-type GhoLiquidatorToken = "DOLA" | "GHO" | "NECT";
-
 export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract {
-  #token: GhoLiquidatorToken;
+  #token: string;
   #flashMinter: Address;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): GHOLiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    const symbol = cm.sdk.tokensMeta.symbol(cm.underlying);
-    const flashMinter = FLASH_MINTERS[cm.networkType]?.[symbol];
-    if (!flashMinter) {
-      return undefined;
-    }
-    switch (symbol) {
-      case "GHO":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "GHO",
-          flashMinter,
-        );
-      case "DOLA":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "DOLA",
-          flashMinter,
-        );
-      case "NECT":
-        return new GHOLiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          "NECT",
-          flashMinter,
-        );
-    }
-    return undefined;
-  }
-
-  constructor(
-    router: Address,
-    curator: CuratorName,
-    token: GhoLiquidatorToken,
-    flashMinter: Address,
-  ) {
-    super(token, router, curator);
+  /**
+   * @param token Symbol of the flash-minted token, which is also the underlying of served credit managers
+   * @param flashMinter
+   */
+  constructor(token: string, flashMinter: Address) {
+    super(token);
     this.#token = token;
     this.#flashMinter = flashMinter;
+  }
+
+  public override serves(cm: CreditSuite): boolean {
+    return (
+      super.serves(cm) &&
+      this.sdk.tokensMeta.symbol(cm.underlying) === this.#token
+    );
   }
 
   protected async deploy(): Promise<void> {

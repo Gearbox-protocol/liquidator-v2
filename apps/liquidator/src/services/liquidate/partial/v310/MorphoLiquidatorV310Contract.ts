@@ -6,37 +6,15 @@ import {
   MorphoLiquidator_bytecode,
   MorphoUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
-import { type Address, isAddress } from "viem";
+import type { Address } from "viem";
 
-import { MORPHO } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
 import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
 
 export class MorphoLiquidatorV310Contract extends PartialLiquidatorV310Contract {
   #morpho: Address;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): MorphoLiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
-    }
-    const morpho = MORPHO[cm.networkType];
-    if (!morpho || !isAddress(morpho)) {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    return new MorphoLiquidatorV310Contract(cm.router.address, curator, morpho);
-  }
-
-  constructor(router: Address, curator: CuratorName, morpho: Address) {
-    super("Morpho", router, curator);
+  constructor(morpho: Address) {
+    super("Morpho");
     this.#morpho = morpho;
   }
 

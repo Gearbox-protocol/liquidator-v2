@@ -20,7 +20,11 @@ export interface IPartialLiquidatorContract {
   address: Address;
   name: string;
   version: number;
-  envVariables: Record<string, string>;
+  /**
+   * Whether credit manager's accounts are liquidated via this contract
+   * @param cm
+   */
+  serves: (cm: CreditSuite) => boolean;
   /**
    * Queues credit manager that uses this partial lqiuidation/deleverage contract for registration
    * Registraction will be performed during next syncState
@@ -59,8 +63,4 @@ export interface IPartialLiquidatorContract {
     account: CreditAccountData,
     preview: PartialStrategyPreview<bigint>,
   ) => Promise<LiquidationRequest>;
-}
-
-export interface IPartialLiqudatorContractFactory {
-  tryAttach: (cm: CreditSuite) => IPartialLiquidatorContract | undefined;
 }

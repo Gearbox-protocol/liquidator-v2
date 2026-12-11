@@ -8,49 +8,23 @@ import {
   AaveFrxUSDLiquidator_bytecode,
   AaveFrxUSDUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
-import { type Address, isAddress } from "viem";
+import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
+import type { Address } from "viem";
 
-import { AAVE_V3_LENDING_POOL } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
 import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
 
 export class AaveFrxUSDLiquidatorV310Contract extends PartialLiquidatorV310Contract {
   #aavePool: Address;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): AaveFrxUSDLiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
-    }
-    if (cm.networkType !== "Mainnet") {
-      return undefined;
-    }
-    const symbol = cm.sdk.tokensMeta.symbol(cm.underlying);
-    if (symbol !== "frxUSD") {
-      return undefined;
-    }
-    const aavePool = AAVE_V3_LENDING_POOL.Mainnet;
-    if (!aavePool || !isAddress(aavePool)) {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    return new AaveFrxUSDLiquidatorV310Contract(
-      cm.router.address,
-      curator,
-      aavePool,
-    );
+  constructor(aavePool: Address) {
+    super("frxUSD");
+    this.#aavePool = aavePool;
   }
 
-  constructor(router: Address, curator: CuratorName, aavePool: Address) {
-    super("frxUSD", router, curator);
-    this.#aavePool = aavePool;
+  public override serves(cm: CreditSuite): boolean {
+    return (
+      super.serves(cm) && this.sdk.tokensMeta.symbol(cm.underlying) === "frxUSD"
+    );
   }
 
   protected async deploy(): Promise<void> {

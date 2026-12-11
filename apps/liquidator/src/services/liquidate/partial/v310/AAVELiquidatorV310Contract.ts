@@ -8,50 +8,31 @@ import {
   AaveLiquidator_bytecode,
   AaveUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
-import { type Address, isAddress } from "viem";
+import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
+import type { Address } from "viem";
 
-import { AAVE_V3_LENDING_POOL } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
 import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
 
 export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract {
   #aavePool: Address;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): AAVELiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
+  constructor(aavePool: Address) {
+    super("Aave");
+    this.#aavePool = aavePool;
+  }
+
+  public override serves(cm: CreditSuite): boolean {
+    if (!super.serves(cm)) {
+      return false;
     }
-    const aavePool = AAVE_V3_LENDING_POOL[cm.networkType];
-    if (!aavePool || !isAddress(aavePool)) {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    const symbol = cm.sdk.tokensMeta.symbol(cm.underlying);
-    switch (symbol) {
+    switch (this.sdk.tokensMeta.symbol(cm.underlying)) {
       case "frxUSD":
       case "GHO":
       case "DOLA":
-        return undefined;
+        return false;
       default:
-        return new AAVELiquidatorV310Contract(
-          cm.router.address,
-          curator,
-          aavePool,
-        );
+        return true;
     }
-  }
-
-  constructor(router: Address, curator: CuratorName, aavePool: Address) {
-    super("Aave", router, curator);
-    this.#aavePool = aavePool;
   }
 
   protected async deploy(): Promise<void> {

@@ -8,37 +8,17 @@ import {
   SiloLiquidator_bytecode,
   SiloUnwinder_bytecode,
 } from "@gearbox-protocol/liquidator-contracts/bytecode";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  type CreditSuite,
-  hexEq,
-  isVersionRange,
-  VERSION_RANGE_310,
-} from "@gearbox-protocol/sdk/onchain";
+import { hexEq } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
 import { SONIC_USDCE_SILO, SONIC_WS_SILO } from "../constants.js";
-import { mustGetCuratorName } from "../utils.js";
 import PartialLiquidatorV310Contract from "./PartialLiquidatorV310Contract.js";
 
 export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract {
   #siloFLTaker: Address | undefined;
 
-  public static tryAttach(
-    cm: CreditSuite,
-  ): SiloLiquidatorV310Contract | undefined {
-    if (!isVersionRange(cm.router.version, VERSION_RANGE_310)) {
-      return undefined;
-    }
-    if (cm.networkType !== "Sonic") {
-      return undefined;
-    }
-    const curator = mustGetCuratorName(cm);
-    return new SiloLiquidatorV310Contract(cm.router.address, curator);
-  }
-
-  constructor(router: Address, curator: CuratorName) {
-    super("Silo", router, curator);
+  constructor() {
+    super("Silo");
   }
 
   protected async deploy(): Promise<void> {

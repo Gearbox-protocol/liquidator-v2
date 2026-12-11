@@ -8,7 +8,6 @@ import {
   DEFAULT_MIDAS_ADMIN,
   greenlistMidasGateway,
 } from "@gearbox-protocol/sdk/dev";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type {
   CreditAccountData,
   CreditSuite,
@@ -66,28 +65,24 @@ export abstract class AbstractPartialLiquidatorContract
   #registeredCMs = new AddressMap<boolean>();
   #address?: Address;
   #deployFailed = false;
-  #router: Address;
   /**
    * Credit managers for which async write operations (register, etc.) are pending
    */
   #pendingCreditManagers: CreditSuite[] = [];
 
   public readonly name: string;
-  public readonly curator: CuratorName;
   public readonly version: number;
 
-  constructor(
-    name: string,
-    version: number,
-    router: Address,
-    curator: CuratorName,
-  ) {
-    this.name = `${name} ${curator} V${version}`;
-    this.curator = curator;
+  constructor(name: string, version: number) {
+    this.name = `${name} V${version}`;
     this.version = version;
-    this.#router = router;
     this.logger = DI.create(DI.Logger, this.name.replaceAll(" ", ""));
   }
+
+  /**
+   * Whether credit manager's accounts are liquidated via this contract
+   */
+  public abstract serves(cm: CreditSuite): boolean;
 
   public async queueCreditManagerRegistration(cm: CreditSuite): Promise<void> {
     this.#pendingCreditManagers.push(cm);
@@ -325,10 +320,6 @@ export abstract class AbstractPartialLiquidatorContract
    */
   protected abstract get partialLiquidationBot(): Address;
 
-  public get envVariables(): Record<string, string> {
-    return {};
-  }
-
   /**
    * Returns HF that credit account should have after deleverage or partial liquidation
    * @param ca
@@ -372,10 +363,6 @@ export abstract class AbstractPartialLiquidatorContract
 
   protected get isDeployed(): boolean {
     return !!this.#address;
-  }
-
-  protected get router(): Address {
-    return this.#router;
   }
 
   protected get owner(): Address {

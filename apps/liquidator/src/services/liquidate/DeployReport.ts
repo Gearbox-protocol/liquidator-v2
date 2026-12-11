@@ -20,7 +20,7 @@ export type CreditManagerRegistration =
 
 export interface DeployedContractEntry {
   /**
-   * Entrypoint name, e.g. "Aave Chaos Labs V310" or "SecuritizeLiquidatorHelper"
+   * Entrypoint name, e.g. "Aave V310" or "SecuritizeLiquidatorHelper"
    */
   name: string;
   address: Address;
