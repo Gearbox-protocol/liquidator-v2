@@ -1,11 +1,10 @@
-import { spawn as spawnChild } from "node:child_process";
+import { spawn } from "node:child_process";
 import events from "node:events";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import type { CommonSchema } from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
-import { spawn } from "@homebridge/node-pty-prebuilt-multiarch";
 import {
   type Address,
   BaseError,
@@ -176,19 +175,14 @@ export class ErrorHandler {
     args: string[],
     creditAccount?: Address,
   ): Promise<string | undefined> {
-    const { castBin, castJson, castTimeout, outDir, traceFileSuffix } =
-      this.config;
+    const { castBin, castTimeout, outDir, traceFileSuffix } = this.config;
     if (!castBin || !outDir) {
       return undefined;
     }
 
     try {
-      const castArgs = castJson ? [args[0], "--json", ...args.slice(1)] : args;
-      const traceId = traceFileName({
-        creditAccount,
-        suffix: traceFileSuffix,
-        json: castJson,
-      });
+      const castArgs = [args[0], "--json", ...args.slice(1)];
+      const traceId = traceFileName({ creditAccount, suffix: traceFileSuffix });
       const traceFile = path.resolve(outDir, traceId);
       const out = createWriteStream(traceFile, "utf-8");
       await events.once(out, "open");
@@ -198,15 +192,9 @@ export class ErrorHandler {
         ? [castTimeout, castBin, ...castArgs]
         : castArgs;
       const command = [cmd, ...fullArgs].map(shellQuote).join(" ");
-      let exitCode: number;
-      if (castJson) {
-        const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
-        this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
-        exitCode = await this.#spawnPiped(cmd, fullArgs, out);
-      } else {
-        out.write(`${command}\n`);
-        exitCode = await this.#spawnPty(cmd, fullArgs, out);
-      }
+      const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
+      this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
+      const exitCode = await this.#spawnPiped(cmd, fullArgs, out);
       out.end();
       // `timeout` exits with 124 when the deadline is reached
       if (useTimeout && exitCode === 124) {
@@ -220,18 +208,6 @@ export class ErrorHandler {
   }
 
   /**
-   * Uses node-pty instead of node:child_process to have colored output.
-   * The pty merges stderr into the output.
-   */
-  async #spawnPty(cmd: string, args: string[], out: Writable): Promise<number> {
-    const pty = spawn(cmd, args, { cols: 1024 });
-    pty.onData(data => out.write(data));
-    return new Promise<number>(resolve => {
-      pty.onExit(({ exitCode }) => resolve(exitCode));
-    });
-  }
-
-  /**
    * Writes only stdout to the output, so that cast's stderr
    * (warnings, progress, errors) does not corrupt json output
    */
@@ -240,7 +216,7 @@ export class ErrorHandler {
     args: string[],
     out: Writable,
   ): Promise<number> {
-    const child = spawnChild(cmd, args, {
+    const child = spawn(cmd, args, {
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout.pipe(out, { end: false });

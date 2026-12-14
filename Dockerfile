@@ -9,8 +9,7 @@ FROM ghcr.io/foundry-rs/foundry:v1.10.1@sha256:477ed6a2574fcec250633915433201994
 # distroless images should match .nvmrc.
 #
 # Every RUN happens on the native build platform: the workspace install and
-# esbuild bundles are arch-independent, and node-pty ships prebuilds for every
-# architecture inside the package, so nothing has to be emulated under QEMU.
+# esbuild bundles are arch-independent, so nothing has to be emulated under QEMU.
 FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-build
 
 ENV HUSKY=0
@@ -40,17 +39,6 @@ FROM deps AS build
 
 RUN pnpm -r build
 
-# Production node_modules per app: whatever a bundle leaves external, which ESM
-# resolves only through node_modules. For the liquidator that is node-pty; the
-# optimist bundle has no externals. The lockfile deploy derives is a subset of
-# the one fetch and install already checked against the supply-chain policies;
-# re-checking it needs registry metadata, which is not offline.
-# hadolint ignore=DL3059
-RUN pnpm --filter @gearbox-protocol/liquidator-v2 --prod deploy --offline \
-       --trust-lockfile --store-dir /pnpm/store /prod/liquidator \
-    && pnpm --filter @gearbox-protocol/optimist --prod deploy --offline \
-       --trust-lockfile --store-dir /pnpm/store /prod/optimist
-
 # ---- liquidator: final image ----
 FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9 AS liquidator
 ARG PACKAGE_VERSION
@@ -62,7 +50,6 @@ LABEL org.opencontainers.image.source=https://github.com/Gearbox-protocol/liquid
 # into. OUT_DIR defaults to the working directory, so /app must be writable.
 USER 1000:1000
 WORKDIR /app
-COPY --from=build /prod/liquidator/node_modules /app/node_modules
 COPY --from=build /app/apps/liquidator/build/ /app/
 # `cast` (optimistic trace generation) and `timeout` come from target-platform
 # stages, so no binary here is built or run under emulation.
@@ -84,7 +71,6 @@ LABEL org.opencontainers.image.source=https://github.com/Gearbox-protocol/liquid
 
 USER 1000:1000
 WORKDIR /app
-COPY --from=build /prod/optimist/node_modules /app/node_modules
 COPY --from=build /app/apps/optimist/build/ /app/
 
 ENTRYPOINT ["/nodejs/bin/node", "--enable-source-maps", "/app/index.mjs"]
