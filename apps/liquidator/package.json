@@ -17,12 +17,12 @@
     "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1185.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@gearbox-protocol/cli-utils": "workspace:*",
     "@gearbox-protocol/liquidator-contracts": "workspace:*",
     "@gearbox-protocol/liquidator-v2-config": "workspace:*",
-    "@gearbox-protocol/sdk": "18.8.0-next.4",
-    "@types/node": "^26.6.11",
+    "@gearbox-protocol/sdk": "18.8.0",
+    "@types/node": "^26.6.12",
     "@vlad-yakovlev/telegram-md": "^2.1.0",
     "abitype": "^1.3.0",
     "axios": "^1.22.0",
@@ -35,7 +35,7 @@
     "pino-pretty": "^13.2.0",
     "tsx": "4.23.15",
     "typescript": "^7.0.2",
-    "viem": "^2.58.10",
+    "viem": "^2.58.13",
     "viem-deal": "^2.0.4",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
