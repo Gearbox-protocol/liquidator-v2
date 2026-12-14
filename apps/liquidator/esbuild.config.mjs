@@ -19,7 +19,6 @@ build({
       const __dirname = path.dirname(__filename);
     `,
   },
-  external: ["@homebridge/node-pty-prebuilt-multiarch"],
 }).catch(e => {
   console.error(e);
   process.exit(1);

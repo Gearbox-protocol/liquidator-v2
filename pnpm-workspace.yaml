@@ -2,7 +2,6 @@ packages:
   - "apps/*"
   - "packages/*"
 allowBuilds:
-  "@homebridge/node-pty-prebuilt-multiarch": true
   cpu-features: true
   esbuild: true
   protobufjs: true

@@ -121,16 +121,7 @@ export const CommonSchema = z.object({
     env: "CAST_TIMEOUT",
   }),
   /**
-   * Experimental: pass `--json` to cast, so traces are saved as `.json` files instead of ANSI `.trace` files
-   */
-  castJson: boolLike().optional().register(zommandRegistry, {
-    flags: "--cast-json",
-    description:
-      "Experimental: pass --json to cast and save traces as .json instead of .trace",
-    env: "CAST_JSON",
-  }),
-  /**
-   * Suffix of cast trace file names: `<credit account>_<suffix>.trace`.
+   * Suffix of cast trace file names: `<credit account>_<suffix>.json`.
    * Random when not set
    */
   traceFileSuffix: z
@@ -140,7 +131,7 @@ export const CommonSchema = z.object({
     .register(zommandRegistry, {
       flags: "--trace-file-suffix <suffix>",
       description:
-        "Suffix of cast trace file names: <credit account>_<suffix>.trace. Random when not set",
+        "Suffix of cast trace file names: <credit account>_<suffix>.json. Random when not set",
       env: "TRACE_FILE_SUFFIX",
     }),
   /**
