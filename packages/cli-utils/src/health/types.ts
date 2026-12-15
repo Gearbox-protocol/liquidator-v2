@@ -253,6 +253,8 @@ export interface IPartialContractCreditManager {
    * will open the account during the first liquidation.
    * It turns to `alert` when the value is `false` and the liquidator's attempt to register
    * the credit manager failed since the last restart.
+   * It is `warning` instead of `alert` while the credit manager address has a non-expired entry
+   * in the hard or the soft whitelist.
    */
   registered: HealthStatusValue<boolean>;
 }

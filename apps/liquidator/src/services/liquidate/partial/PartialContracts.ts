@@ -1,4 +1,5 @@
 import {
+  type INotificationService,
   type IPartialContractsStatus,
   maxHealthStatusCode,
 } from "@gearbox-protocol/cli-utils";
@@ -10,6 +11,10 @@ import {
 import type { Address } from "viem";
 import { DI } from "../../../di.js";
 import { type ILogger, Logger } from "../../../log/index.js";
+import {
+  type ContractFailedRegistrations,
+  RegistrationFailedNotification,
+} from "../../notifier/index.js";
 import { AAVE_V3_LENDING_POOL, FLASH_MINTERS, MORPHO } from "./constants.js";
 import type { IPartialLiquidatorContract } from "./types.js";
 import {
@@ -23,6 +28,9 @@ import {
 export class PartialContracts {
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
+
+  @DI.Inject(DI.Notifier)
+  notifier!: INotificationService;
 
   @Logger("PartialContracts")
   logger!: ILogger;
@@ -42,9 +50,26 @@ export class PartialContracts {
 
   public async syncState(): Promise<void> {
     await this.#addCreditManagers();
-    // contract without credit managers is not deployed
-    for (const contract of new Set(this.#liquidatorForCM.values())) {
-      await contract.syncState();
+    const failures: ContractFailedRegistrations[] = [];
+    // failures are returned only once, so the ones already collected must be alerted even if a later contract throws
+    try {
+      // contract without credit managers is not deployed
+      for (const contract of new Set(this.#liquidatorForCM.values())) {
+        const creditManagers = await contract.syncState();
+        if (creditManagers.length > 0) {
+          failures.push({
+            name: contract.name,
+            address: contract.address,
+            creditManagers,
+          });
+        }
+      }
+    } finally {
+      if (failures.length > 0) {
+        this.notifier.alert(
+          new RegistrationFailedNotification(this.sdk, failures),
+        );
+      }
     }
   }
 

@@ -87,7 +87,7 @@ export default abstract class PartialLiquidatorV310Contract<
   /**
    * Registers router, partial liquidation bot and credit manager addresses in liquidator contract if necessary
    */
-  protected override async configure(): Promise<void> {
+  protected override async configure(): Promise<Address[]> {
     // call this only once at startup
     // in theory, sdk router can change during runtime
     // but it's very rare thing and it'll be breaking anyway, most likely
@@ -108,7 +108,7 @@ export default abstract class PartialLiquidatorV310Contract<
       this.#setupComplete = true;
     }
 
-    await super.configure();
+    return super.configure();
   }
 
   public getOptimalLiquidation(

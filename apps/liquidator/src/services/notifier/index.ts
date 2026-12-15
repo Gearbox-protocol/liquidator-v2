@@ -7,5 +7,6 @@ export * from "./LiquidationSuccessNotification.js";
 export * from "./LowBalanceNotification.js";
 export * from "./ProviderRotationErrorNotification.js";
 export * from "./ProviderRotationSuccessNotification.js";
+export * from "./RegistrationFailedNotification.js";
 export * from "./ServiceStartedNotification.js";
 export * from "./ZeroHFAccountsNotification.js";
