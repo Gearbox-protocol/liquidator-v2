@@ -12,11 +12,6 @@ export type TypedSDKState = GearboxState<{
 export type WhitelistEntry = ClientWhitelistItem;
 
 /**
- * Human-readable labels for credit accounts, keyed by checksummed credit account address
- */
-export type AccountLabels = Record<Address, string>;
-
-/**
  * Who a track stands for:
  * - `service` is a liquidation service that runs in production;
  * - `manual` is a liquidation that someone performs by hand, e.g. from their wallet.
@@ -88,10 +83,6 @@ export interface ExecutionReport {
    * Missing in reports produced before market checks were introduced
    */
   marketChecks?: MarketCheckResult[];
-  /**
-   * Human-readable credit account labels, loaded from external file
-   */
-  accountLabels?: AccountLabels;
   /**
    * Gearbox SDK state when it was attached
    */

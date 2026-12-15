@@ -166,16 +166,6 @@ export const Config = z
       description: "Path to execution report inside optimist container",
       env: "OUTPUT_JSON",
     }),
-    /**
-     * Path to json file with credit account labels inside optimist container
-     * Failure to read this file is not fatal
-     */
-    accountLabelsFile: z.string().optional().register(zommandRegistry, {
-      flags: "--account-labels-file <path>",
-      description:
-        "Path to json array of { creditAccount, label } with credit account labels",
-      env: "ACCOUNT_LABELS_FILE",
-    }),
     notifications: z.array(NotificationsConfig).default([]),
     /**
      * This is optimist image version
