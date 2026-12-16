@@ -24,18 +24,38 @@ import attachSDK from "./attachSDK.js";
 import { DI } from "./di.js";
 import Liquidator from "./Liquidator.js";
 import { initCensor } from "./log/censor.js";
+import type { IOptimisticOutputWriter } from "./services/output/index.js";
 import { createTransport } from "./utils/index.js";
 import version from "./version.js";
 
 Error.stackTraceLimit = Infinity;
 
-process.on("uncaughtException", e => {
+/**
+ * Set once the config is parsed, in optimistic mode only
+ */
+let optimisticOutput: IOptimisticOutputWriter | undefined;
+
+/**
+ * Appends the end record with the error that terminates the liquidator.
+ * A crash before the config is parsed has nowhere to write
+ */
+async function appendEndRecord(e: unknown): Promise<void> {
+  try {
+    await optimisticOutput?.append({ type: "end", error: `${e}` });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+process.on("uncaughtException", async e => {
   console.error(e);
+  await appendEndRecord(e);
   process.exit(1);
 });
 
-process.on("unhandledRejection", e => {
+process.on("unhandledRejection", async e => {
   console.error(e);
+  await appendEndRecord(e);
   process.exit(1);
 });
 
@@ -66,6 +86,12 @@ const program = new Zommand("liquidator-v2", {
     const config = new ConfigImplementation(schema);
     DI.set(DI.Config, config);
 
+    const output = DI.create(DI.Output);
+    DI.set(DI.Output, output);
+    if (schema.optimistic) {
+      optimisticOutput = output;
+    }
+
     const notifier = DI.create(DI.Notifier);
     DI.set(DI.Notifier, notifier);
 
@@ -83,6 +109,7 @@ const program = new Zommand("liquidator-v2", {
 
 program.parseAsync().catch(async e => {
   console.error(e);
+  await appendEndRecord(e);
   await setTimeout(10000);
   process.exit(1);
 });

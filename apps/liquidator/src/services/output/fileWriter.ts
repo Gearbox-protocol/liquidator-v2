@@ -1,20 +1,28 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, writeFile } from "node:fs/promises";
 
-import BaseWriter from "./BaseWriter.js";
+import {
+  formatOptimisticRecord,
+  type OptimisticRecord,
+} from "@gearbox-protocol/liquidator-v2-config";
+
 import type { IOptimisticOutputWriter } from "./types.js";
 
-export default class FileWriter
-  extends BaseWriter
-  implements IOptimisticOutputWriter
-{
-  public async write(): Promise<void> {
-    const filename = join(this.config.outDir, this.filename);
-    try {
-      this.log.debug(`writing to ${filename}`);
-      await writeFile(filename, this.content, "utf-8");
-    } catch (e) {
-      this.log.error(e, `failed to write to ${filename}`);
+export default class FileWriter implements IOptimisticOutputWriter {
+  readonly #path: string;
+
+  /**
+   * @param path path of the NDJSON track file
+   */
+  constructor(path: string) {
+    this.#path = path;
+  }
+
+  public async append(record: OptimisticRecord<bigint>): Promise<void> {
+    const line = `${formatOptimisticRecord(record)}\n`;
+    if (record.type === "start") {
+      await writeFile(this.#path, line, "utf-8");
+    } else {
+      await appendFile(this.#path, line, "utf-8");
     }
   }
 }

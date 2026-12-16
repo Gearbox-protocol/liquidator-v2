@@ -9,7 +9,6 @@ const Injectables = {
   Liquidator: "Liquidator",
   Logger: "Logger",
   Notifier: "Notifier",
-  OptimisticResults: "OptimisticResults",
   Output: "Output",
   Scanner: "Scanner",
   SDK: "SDK",
@@ -27,7 +26,6 @@ export const DI = Object.assign(
     Liquidator: [];
     Logger: [string];
     Notifier: [];
-    OptimisticResults: [];
     Output: [];
     Scanner: [];
     SDK: [];

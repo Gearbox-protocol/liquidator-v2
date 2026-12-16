@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve as pathResolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import type { OptimisticResult } from "@gearbox-protocol/liquidator-v2-config";
 import { iAliasedLossPolicyV310Abi } from "@gearbox-protocol/sdk/abi/310/generated";
 import { iDegenNFTV2Abi } from "@gearbox-protocol/sdk/abi/iDegenNFTV2";
 import type { AnvilClient } from "@gearbox-protocol/sdk/dev";
@@ -12,11 +11,7 @@ import {
   setLTs,
   setLTZero,
 } from "@gearbox-protocol/sdk/dev";
-import {
-  AddressSet,
-  json_parse,
-  TypedObjectUtils,
-} from "@gearbox-protocol/sdk/onchain";
+import { AddressSet, TypedObjectUtils } from "@gearbox-protocol/sdk/onchain";
 import type { Logger as ILogger } from "pino";
 import type { Address } from "viem";
 import {
@@ -34,7 +29,8 @@ import DI from "./di";
 import type { ContainerManager } from "./docker";
 import type { ContainerInfo } from "./docker/types";
 import { Logger } from "./logger";
-import type { ITrack, OptimisticFile, TrackResult, TypedSDK } from "./types";
+import { parseTrackFile, type TrackFile } from "./parseTrackFile";
+import type { ITrack, TrackResult, TypedSDK } from "./types";
 import { formatTs, getChain } from "./utils";
 
 export type TrackOptions = LiquidatorConfig;
@@ -130,7 +126,7 @@ export default class Track implements ITrack {
         "setup complete",
       );
       liquidatorContainer = await this.#runLiquidator();
-      const results = await this.#readResults();
+      const trackFile = await this.#readTrackFile();
       this.#status = "finished";
       return {
         id: this.#options.id,
@@ -138,7 +134,11 @@ export default class Track implements ITrack {
         start: startedAt,
         version: liquidatorContainer.imageVersion,
         end: new Date(),
-        results: results.map(r => ({ ...r, trackId: this.#options.id })),
+        ...trackFile,
+        results: trackFile.results.map(r => ({
+          ...r,
+          trackId: this.#options.id,
+        })),
       };
     } catch (e) {
       this.#status = "failed";
@@ -146,9 +146,10 @@ export default class Track implements ITrack {
       return {
         id: this.#options.id,
         name: this.#options.name,
-        version: "",
+        version: liquidatorContainer?.imageVersion ?? "",
         error: `${e}`,
         results: [],
+        finished: false,
         start: startedAt,
         end: new Date(),
       };
@@ -412,22 +413,23 @@ export default class Track implements ITrack {
     );
   }
 
-  async #readResults(): Promise<OptimisticResult[]> {
-    const file = `${this.#options.id}.json`;
-    try {
-      const resp = await readFile(
-        pathResolve(this.config.containerOutDir, file),
-        "utf8",
-      );
-      const data: OptimisticFile = json_parse(resp);
-      this.logger?.debug(`results from ${file}: ${data.result?.length ?? 0}`);
-      return data.result ?? [];
-    } catch (e) {
-      this.logger?.error(
-        `failed to read liquidator results from '${file}': ${e}`,
-      );
-      return [];
-    }
+  async #readTrackFile(): Promise<TrackFile> {
+    const file = `${this.#options.id}.ndjson`;
+    const content = await readFile(
+      pathResolve(this.config.containerOutDir, file),
+      "utf8",
+    );
+    const trackFile = parseTrackFile(content);
+    this.logger?.debug(
+      {
+        queued: trackFile.queued?.length,
+        notApplicable: trackFile.notApplicable?.length,
+        finished: trackFile.finished,
+        liquidatorError: trackFile.liquidatorError,
+      },
+      `results from ${file}: ${trackFile.results.length}`,
+    );
+    return trackFile;
   }
 
   private get anvil(): AnvilClient {

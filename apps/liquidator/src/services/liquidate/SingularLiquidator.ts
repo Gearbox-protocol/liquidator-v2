@@ -48,7 +48,6 @@ import type {
   ILiquidationStrategy,
   ILiquidatorService,
   LiquidatorContractsHealth,
-  MakeLiquidatableResult,
 } from "./types.js";
 
 type OptimisticStrategyResult = {
@@ -122,6 +121,11 @@ export default class SingularLiquidator
 
   override async launch(): Promise<void> {
     await super.launch();
+    if (this.config.optimistic && this.#strategies.length !== 1) {
+      throw new Error(
+        `optimistic mode requires exactly one strategy, got ${this.#strategies.length}`,
+      );
+    }
     this.logger.info(
       `launching strategies: ${this.#strategies.map(s => s.name).join(", ")}`,
     );
@@ -182,12 +186,31 @@ export default class SingularLiquidator
   public async liquidateOptimistic(
     accounts: CreditAccountData[],
   ): Promise<void> {
-    const total = accounts.length;
-    const debugS = this.config.debugAccount ? "selective " : "";
-    this.logger.info(`${debugS}optimistic liquidation for ${total} accounts`);
+    const [strategy] = this.#strategies;
+    const queued: CreditAccountData[] = [];
+    const notApplicable: Address[] = [];
+    for (const acc of accounts) {
+      if (strategy.isApplicable(acc, true)) {
+        queued.push(acc);
+      } else {
+        notApplicable.push(acc.creditAccount);
+      }
+    }
+    await this.outputWriter.append({
+      type: "start",
+      startBlock: this.config.startBlock,
+      queued: queued.map(acc => acc.creditAccount),
+      notApplicable,
+    });
 
-    for (let i = 0; i < total; i++) {
-      const acc = accounts[i];
+    const total = queued.length;
+    const debugS = this.config.debugAccount ? "selective " : "";
+    this.logger.info(
+      `${debugS}optimistic liquidation for ${total} accounts, no applicable strategy for ${notApplicable.length} accounts`,
+    );
+
+    let success = 0;
+    for (const [i, acc] of queued.entries()) {
       LoggerFactory.setLogContext({ account: acc.creditAccount });
       const result = await this.#liquidateOneOptimistic(acc);
       LoggerFactory.clearLogContext();
@@ -196,10 +219,10 @@ export default class SingularLiquidator
       if (result.isError) {
         this.logger.warn(msg);
       } else {
+        success++;
         this.logger.info(msg);
       }
     }
-    const success = this.optimistic.get().filter(r => !r.isError).length;
     this.logger.info(
       `optimistic liquidation finished: ${success}/${total} accounts liquidated`,
     );
@@ -281,6 +304,7 @@ export default class SingularLiquidator
   async #liquidateOneOptimistic(
     acc: CreditAccountData,
   ): Promise<OptimisticResult<bigint>> {
+    const [strategy] = this.#strategies;
     const cm = this.sdk.marketRegister.findCreditManager(acc.creditManager);
     this.logger.debug(
       {
@@ -293,85 +317,63 @@ export default class SingularLiquidator
     );
     const result = this.newOptimisticResult(acc);
     const start = Date.now();
-    let strategyResult: OptimisticStrategyResult | undefined;
-    let strategy: ILiquidationStrategy | undefined;
-    let makeLiquidatable: MakeLiquidatableResult | undefined;
-
-    // At most one strategy may apply to a given account
-    // A violation indicates a misconfigured optimistic run
-    const applicable = this.#strategies.filter(s => s.isApplicable(acc, true));
-    if (applicable.length > 1) {
-      throw new Error(
-        `${applicable.length} strategies apply to ${acc.creditAccount} in optimistic mode: ${applicable.map(s => s.name).join(", ")}`,
-      );
-    }
 
     try {
-      strategy = applicable.length === 1 ? applicable[0] : undefined;
-      const receiver = strategy?.premiumReceiver ?? this.client.address;
-      const balanceBefore = await this.#getBalances(acc.underlying, receiver);
+      const balanceBefore = await this.#getBalances(
+        acc.underlying,
+        strategy.premiumReceiver,
+      );
+      const makeLiquidatable = await strategy.makeLiquidatable(acc);
+      const strategyResult = await this.#liquidateOneOptimisticStrategy(
+        makeLiquidatable.account,
+        strategy,
+        makeLiquidatable.snapshotId,
+      );
 
-      if (strategy) {
-        makeLiquidatable = await strategy.makeLiquidatable(acc);
-        strategyResult = await this.#liquidateOneOptimisticStrategy(
-          makeLiquidatable.account,
-          strategy,
-          makeLiquidatable.snapshotId,
-        );
+      // strategy/setup/preview/outcome correlate in the discriminated union; assign together
+      Object.assign(result, {
+        strategy: strategy.kind,
+        trackId: strategy.kind,
+        setup: makeLiquidatable.setup,
+        preview: strategyResult.preview,
+        outcome: strategyResult.outcome,
+      });
+      result.calls = strategyResult.preview?.calls as MultiCall[];
+      result.callsHuman = this.sdk.stringifyMultiCall([
+        ...(strategyResult.preview?.calls ?? []),
+      ]);
+
+      if (strategyResult.success) {
+        result.balancesAfter = filterDustUSD({
+          account: strategyResult.state,
+          sdk: this.sdk,
+        });
+        result.hfAfter = strategyResult.state.healthFactor;
+        result.liquidatorPremium =
+          strategyResult.balancesAfter.underlying - balanceBefore.underlying;
+        result.gasCost = balanceBefore.eth - strategyResult.balancesAfter.eth;
       }
+      result.gasUsed = strategyResult.receipt?.gasUsed ?? 0n;
+      result.isError = !strategyResult.success;
 
-      if (strategyResult) {
-        if (strategy) {
-          // strategy/setup/preview/outcome correlate in the discriminated union; assign together
-          Object.assign(result, {
-            strategy: strategy.kind,
-            trackId: strategy.kind,
-            setup: makeLiquidatable!.setup,
-            preview: strategyResult.preview,
-            outcome: strategyResult.outcome,
-          });
-        }
-        result.calls = strategyResult.preview?.calls as MultiCall[];
-        result.callsHuman = this.sdk.stringifyMultiCall([
-          ...(strategyResult.preview?.calls ?? []),
-        ]);
-
-        if (strategyResult.success) {
-          result.balancesAfter = filterDustUSD({
-            account: strategyResult.state,
-            sdk: this.sdk,
-          });
-          result.hfAfter = strategyResult.state.healthFactor;
-          result.liquidatorPremium =
-            strategyResult.balancesAfter.underlying - balanceBefore.underlying;
-          result.gasCost = balanceBefore.eth - strategyResult.balancesAfter.eth;
-        }
-        result.gasUsed = strategyResult.receipt?.gasUsed ?? 0n;
-        result.isError = !strategyResult.success;
-
-        if (strategyResult?.success === false) {
-          // Reuse the trace decoded inside `#liquidateOneOptimisticStrategy`
-          // (saved before snapshot rollback). Fall back to explaining here
-          // only if that pre-decoding failed for some reason.
-          const decoded =
-            strategyResult.decoded ??
-            (await this.errorHandler.explain(strategyResult.error, {
-              saveTrace: true,
-              creditAccount: acc.creditAccount,
-            }));
-          result.traceFile = decoded.traceFile;
-          result.error = `cannot liquidate: ${decoded.longMessage}`.replaceAll(
-            "\n",
-            "\\n",
-          );
-          this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
-        } else {
-          this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
-        }
+      if (strategyResult.success === false) {
+        // Reuse the trace decoded inside `#liquidateOneOptimisticStrategy`
+        // (saved before snapshot rollback). Fall back to explaining here
+        // only if that pre-decoding failed for some reason.
+        const decoded =
+          strategyResult.decoded ??
+          (await this.errorHandler.explain(strategyResult.error, {
+            saveTrace: true,
+            creditAccount: acc.creditAccount,
+          }));
+        result.traceFile = decoded.traceFile;
+        result.error = `cannot liquidate: ${decoded.longMessage}`.replaceAll(
+          "\n",
+          "\\n",
+        );
+        this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
       } else {
-        result.isError = true;
-        result.error = "no applicable strategy found";
-        this.logger.error("no applicable strategy found");
+        this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
       }
     } catch (e) {
       result.isError = true;
@@ -385,7 +387,7 @@ export default class SingularLiquidator
     }
 
     result.duration = Date.now() - start;
-    this.optimistic.push(result);
+    await this.outputWriter.append({ type: "result", result });
 
     return result;
   }

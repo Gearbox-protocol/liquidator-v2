@@ -1,15 +1,10 @@
-import type { OptimisticResult } from "@gearbox-protocol/liquidator-v2-config";
 import type { NetworkType, OnchainSDK } from "@gearbox-protocol/sdk/onchain";
 import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
 
-// liquidators produce files with this schema
-export interface OptimisticFile {
-  startBlock: number;
-  result: OptimisticResult[] | null;
-}
+import type { TrackFile } from "./parseTrackFile";
 
-export interface TrackResult {
+export interface TrackResult extends TrackFile {
   /**
    * Id to distinguish say full and partial TS liquidators
    */
@@ -25,13 +20,9 @@ export interface TrackResult {
   start: Date;
   end: Date;
   /**
-   * liquidator failed before producing any output
+   * Error thrown by optimist while running the track or reading its results
    */
   error?: string;
-  /**
-   * might contain results for different credit managers
-   */
-  results: OptimisticResult[];
 }
 
 export interface ITrack {

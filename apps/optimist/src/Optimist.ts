@@ -106,10 +106,15 @@ export default class Optimist {
           id: t.id,
           name: t.name,
           emergency: !!this.config.liquidators[t.id]?.setup.emergencyMode,
-          role: this.config.liquidators[t.id]?.role,
+          role: this.config.liquidators[t.id].role,
           version: t.version,
           start: t.start,
           end: t.end,
+          error: t.error,
+          queued: t.queued,
+          notApplicable: t.notApplicable,
+          finished: t.finished,
+          liquidatorError: t.liquidatorError,
         }),
       );
       executionReport.marketChecks =

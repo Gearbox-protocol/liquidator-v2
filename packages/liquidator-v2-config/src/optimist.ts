@@ -9,8 +9,7 @@ export type Numberish = number | string | bigint;
 
 /**
  * Discriminator for the liquidation strategy that produced an {@link OptimisticResult}.
- * `none` is used when no strategy was applicable, or an error occurred before a
- * strategy could be selected.
+ * `none` is used when an error occurred before the strategy produced a result.
  */
 export type LiquidationStrategyKind =
   | "full"
@@ -439,3 +438,54 @@ export type OptimisticResult<
   N extends Numberish = Numberish,
   K extends LiquidationStrategyKind = LiquidationStrategyKind,
 > = OptimisticResultByKind<N>[K];
+
+/**
+ * First line of the track file, written once the scanner has selected the accounts
+ * and before any of them is attempted. Every account the scanner selected is in exactly one
+ * of the two lists
+ */
+export interface OptimisticStartRecord<N extends Numberish = Numberish> {
+  type: "start";
+  /**
+   * Block the liquidator started from
+   */
+  startBlock: N;
+  /**
+   * Accounts the liquidator will attempt, in that order: one of its strategies applies to each
+   */
+  queued: Address[];
+  /**
+   * Accounts the scanner selected that no strategy of the liquidator applies to,
+   * e.g. accounts without an RWA underlying on the RWA track. They are not attempted
+   * and get no result record. Written up front, so that it is known even if the liquidator dies later
+   */
+  notApplicable: Address[];
+}
+
+/**
+ * One line per attempted account, written as soon as the attempt is over
+ */
+export interface OptimisticResultRecord<N extends Numberish = Numberish> {
+  type: "result";
+  result: OptimisticResult<N>;
+}
+
+/**
+ * Last line of the track file. Missing when the liquidator was killed
+ */
+export interface OptimisticEndRecord {
+  type: "end";
+  /**
+   * Error that terminated the liquidator, from its top-level error handlers.
+   * Absent when every queued account was attempted
+   */
+  error?: string;
+}
+
+/**
+ * One line of the NDJSON track file `<track id>.ndjson`
+ */
+export type OptimisticRecord<N extends Numberish = Numberish> =
+  | OptimisticStartRecord<N>
+  | OptimisticResultRecord<N>
+  | OptimisticEndRecord;

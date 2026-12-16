@@ -18,7 +18,6 @@ import type Client from "../Client.js";
 import { ServiceStartedNotification } from "../notifier/index.js";
 import type { IOptimisticOutputWriter } from "../output/index.js";
 import AccountHelper from "./AccountHelper.js";
-import type { OptimisticResults } from "./OptimisiticResults.js";
 import type { LiquidatorContractsHealth } from "./types.js";
 
 export interface LiquidatorBalances {
@@ -49,9 +48,6 @@ export default abstract class AbstractLiquidator<
 
   @DI.Inject(DI.Output)
   outputWriter!: IOptimisticOutputWriter;
-
-  @DI.Inject(DI.OptimisticResults)
-  optimistic!: OptimisticResults;
 
   @DI.Inject(DI.Client)
   client!: Client;

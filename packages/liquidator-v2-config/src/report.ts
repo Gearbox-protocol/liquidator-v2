@@ -25,10 +25,31 @@ export interface TrackReport {
   end: Date;
   version: string;
   emergency: boolean;
+  role: TrackRole;
   /**
-   * Missing in reports produced before roles were introduced, which means `service`
+   * Error thrown by optimist while running the track or reading its results:
+   * image pull, anvil start, fork setup, track file missing or not parseable
    */
-  role?: TrackRole;
+  error?: string;
+  /**
+   * Accounts the liquidator set out to attempt, from the start record of the track file.
+   * Absent when the liquidator died before it wrote the start record
+   */
+  queued?: Address[];
+  /**
+   * Accounts no strategy of the liquidator applies to, from the start record of the track file.
+   * Absent when the liquidator died before it wrote the start record
+   */
+  notApplicable?: Address[];
+  /**
+   * The track file ends with an end record that has no error:
+   * the liquidator attempted every queued account
+   */
+  finished: boolean;
+  /**
+   * Error from the end record of the track file: what terminated the liquidator
+   */
+  liquidatorError?: string;
 }
 
 /**

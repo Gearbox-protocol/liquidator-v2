@@ -209,7 +209,7 @@ export class ContainerManager {
         CAST_BIN: "/app/cast",
 
         OUT_DIR: CONTAINER_OUTPUT_DIR,
-        OUT_FILE_NAME: `${id}.json`,
+        OUT_FILE_NAME: `${id}.ndjson`,
         TRACE_FILE_SUFFIX: id,
 
         ...env,

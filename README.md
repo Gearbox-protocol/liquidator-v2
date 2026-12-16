@@ -110,12 +110,8 @@ In optimistic mode no private key is used. Instead, transactions are sent from a
 ```
 --optimistic                                 Enable optimistic liquidations (env variable OPTIMISTIC)
 --liquidator-address <address>               Address to impersonate as transaction sender on anvil fork. Required in optimistic mode, must not be set in non-optimistic mode (env variable LIQUIDATOR_ADDRESS)
---out-dir <dir>                              Directory to save json with optimistic liquidation results (env variable OUT_DIR)
---out-endpoint <url>                         REST endpoint to POST json with optimistic liquidation results (env variable OUT_ENDPOINT)
---out-headers <headers>                      Headers for REST endpoint (env variable OUT_HEADERS)
---out-s3-bucket <bucket>                     S3 bucket to upload json with optimistic liquidation results (env variable OUT_S3_BUCKET)
---out-s3-prefix <prefix>                     S3 bucket path prefix (env variable OUT_S3_PREFIX)
---out-file-name <name>                       Filename of json with optimistic liquidation results for s3 or dir output (env variable OUT_FILE_NAME)
+--out-dir <dir>                              Directory to save the NDJSON file with optimistic liquidation results (env variable OUT_DIR)
+--out-file-name <name>                       Name of the NDJSON file with optimistic liquidation results, printed to the console when not set (env variable OUT_FILE_NAME)
 --cast-bin <path>                            Path to foundry/cast binary, so that we can create tree-like traces in case of errors (env variable CAST_BIN)
 --trace-file-suffix <suffix>                 Suffix of cast trace file names: <credit account>_<suffix>.json. Random when not set (env variable TRACE_FILE_SUFFIX)
 ```
