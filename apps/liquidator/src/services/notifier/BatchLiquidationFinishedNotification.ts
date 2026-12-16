@@ -27,8 +27,8 @@ export class BatchLiquidationFinishedNotification
   ) {
     super(sdk);
     this.receipt = receipt;
-    this.#liquidated = results.filter(r => !r.isError);
-    this.#notLiquidated = results.filter(r => !!r.isError);
+    this.#liquidated = results.filter(r => !r.error);
+    this.#notLiquidated = results.filter(r => !!r.error);
   }
 
   public messageFor(

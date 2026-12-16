@@ -1,5 +1,6 @@
 import {
   formatOptimisticRecord,
+  type OptimisticError,
   type OptimisticRecord,
   type OptimisticResult,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -16,8 +17,7 @@ const ASSET: Address = "0x5555555555555555555555555555555555555555";
 
 function result(
   account: Address,
-  isError: boolean,
-  error?: string,
+  error?: OptimisticError,
 ): OptimisticResult<bigint, "partial"> {
   return {
     strategy: "partial",
@@ -28,7 +28,6 @@ function result(
     gasUsed: 1200345n,
     liquidatorPremium: 10n ** 18n,
     gasCost: 3n,
-    isError,
     error,
     balancesBefore: { [ASSET]: 100n },
     balancesAfter: { [ASSET]: 0n },
@@ -44,6 +43,19 @@ function result(
     },
   };
 }
+
+const REVERTED: OptimisticError = {
+  code: "reverted",
+  step: "simulate",
+  revert: "InsufficientBalance",
+  revertArgs: [ASSET, 10n ** 30n],
+};
+
+const MULTILINE: OptimisticError = {
+  code: "skipped",
+  reason: "not-optimally-repayable",
+  message: "cannot liquidate:\nline two",
+};
 
 const START: OptimisticRecord<bigint> = {
   type: "start",
@@ -61,8 +73,8 @@ describe("parseTrackFile", () => {
     const parsed = parseTrackFile(
       file(
         START,
-        { type: "result", result: result(ACC_1, false) },
-        { type: "result", result: result(ACC_2, true, "reverted") },
+        { type: "result", result: result(ACC_1) },
+        { type: "result", result: result(ACC_2, REVERTED) },
         { type: "end" },
       ),
     );
@@ -75,7 +87,7 @@ describe("parseTrackFile", () => {
 
   it("is not finished without an end record", () => {
     const parsed = parseTrackFile(
-      file(START, { type: "result", result: result(ACC_1, false) }),
+      file(START, { type: "result", result: result(ACC_1) }),
     );
     expect(parsed.results).toHaveLength(1);
     expect(parsed.finished).toBe(false);
@@ -86,7 +98,7 @@ describe("parseTrackFile", () => {
     const parsed = parseTrackFile(
       file(
         START,
-        { type: "result", result: result(ACC_1, false) },
+        { type: "result", result: result(ACC_1) },
         { type: "end", error: "Error: boom" },
       ),
     );
@@ -98,10 +110,10 @@ describe("parseTrackFile", () => {
   it("drops a truncated last line", () => {
     const line = formatOptimisticRecord({
       type: "result",
-      result: result(ACC_2, false),
+      result: result(ACC_2),
     });
     const parsed = parseTrackFile(
-      file(START, { type: "result", result: result(ACC_1, false) }) +
+      file(START, { type: "result", result: result(ACC_1) }) +
         line.slice(0, line.length / 2),
     );
     expect(parsed.results.map(r => r.account)).toEqual([ACC_1]);
@@ -112,7 +124,7 @@ describe("parseTrackFile", () => {
     const content =
       file(START) +
       '{"type":"result","resu\n' +
-      file({ type: "result", result: result(ACC_1, false) }, { type: "end" });
+      file({ type: "result", result: result(ACC_1) }, { type: "end" });
     expect(() => parseTrackFile(content)).toThrow(/line 2/);
   });
 
@@ -133,11 +145,12 @@ describe("parseTrackFile", () => {
 describe("track file round trip", () => {
   const records: OptimisticRecord<bigint>[] = [
     START,
-    { type: "result", result: result(ACC_1, false) },
+    { type: "result", result: result(ACC_1) },
     {
       type: "result",
-      result: result(ACC_2, true, "cannot liquidate:\nline two"),
+      result: result(ACC_2, MULTILINE),
     },
+    { type: "result", result: result(ACC_3, REVERTED) },
     { type: "end", error: "Error: first\nsecond" },
   ];
 
@@ -150,12 +163,16 @@ describe("track file round trip", () => {
   it("restores the original values with bigints", () => {
     const parsed = parseTrackFile(file(...records));
     expect(parsed.results).toEqual([
-      result(ACC_1, false),
-      result(ACC_2, true, "cannot liquidate:\nline two"),
+      result(ACC_1),
+      result(ACC_2, MULTILINE),
+      result(ACC_3, REVERTED),
     ]);
     expect(parsed.liquidatorError).toBe("Error: first\nsecond");
 
-    const [r] = parsed.results;
+    const [r, , reverted] = parsed.results;
+    if (reverted.error?.code === "reverted") {
+      expect(typeof reverted.error.revertArgs?.[1]).toBe("bigint");
+    }
     expect(typeof r.gasUsed).toBe("bigint");
     expect(typeof r.hfBefore).toBe("bigint");
     expect(typeof r.balancesBefore[ASSET]).toBe("bigint");

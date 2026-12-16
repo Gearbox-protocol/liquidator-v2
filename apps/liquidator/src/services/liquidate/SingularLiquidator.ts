@@ -1,6 +1,7 @@
 import type {
   CommonSchema,
   FullLiquidatorSchema,
+  LiquidationStep,
   LiquidationStrategyKind,
   OptimisticResult,
   PartialLiquidatorSchema,
@@ -214,9 +215,9 @@ export default class SingularLiquidator
       LoggerFactory.setLogContext({ account: acc.creditAccount });
       const result = await this.#liquidateOneOptimistic(acc);
       LoggerFactory.clearLogContext();
-      const status = result.isError ? "FAIL" : "OK";
+      const status = result.error ? "FAIL" : "OK";
       const msg = `[${i + 1}/${total}] ${acc.creditAccount} in ${acc.creditManager} ${status}`;
-      if (result.isError) {
+      if (result.error) {
         this.logger.warn(msg);
       } else {
         success++;
@@ -354,7 +355,6 @@ export default class SingularLiquidator
         result.gasCost = balanceBefore.eth - strategyResult.balancesAfter.eth;
       }
       result.gasUsed = strategyResult.receipt?.gasUsed ?? 0n;
-      result.isError = !strategyResult.success;
 
       if (strategyResult.success === false) {
         // Reuse the trace decoded inside `#liquidateOneOptimisticStrategy`
@@ -367,22 +367,19 @@ export default class SingularLiquidator
             creditAccount: acc.creditAccount,
           }));
         result.traceFile = decoded.traceFile;
-        result.error = `cannot liquidate: ${decoded.longMessage}`.replaceAll(
-          "\n",
-          "\\n",
-        );
+        result.error = decoded.error;
         this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
       } else {
         this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
       }
     } catch (e) {
-      result.isError = true;
       const decoded = await this.errorHandler.explain(e, {
         saveTrace: true,
         creditAccount: acc.creditAccount,
+        step: "make-liquidatable",
       });
       result.traceFile = decoded.traceFile;
-      result.error = decoded.longMessage.replaceAll("\n", "\\n");
+      result.error = decoded.error;
       this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
     }
 
@@ -404,6 +401,7 @@ export default class SingularLiquidator
       state: acc,
       balancesAfter: { eth: 0n, underlying: 0n },
     };
+    let step: LiquidationStep = "preview";
     try {
       logger.debug({ snapshotId, strategy: strategy.name }, "previewing...");
       result.preview = await strategy.preview(acc);
@@ -411,8 +409,10 @@ export default class SingularLiquidator
 
       // writes here (e.g. approvals) must happen before the snapshot below,
       // so that they are not rolled back and can be reused by the next account
+      step = "prepare";
       await strategy.prepare?.(acc, result.preview);
 
+      step = "simulate";
       const request = await strategy.simulate(acc, result.preview);
       logger.debug("simulate successful");
 
@@ -422,6 +422,7 @@ export default class SingularLiquidator
         snapshotId = await this.client.anvil.snapshot();
       }
       // ------ Actual liquidation (write request start here) -----
+      step = "send";
       result.receipt = await this.client.sendTx(request);
       logger.debug(
         `Liquidation tx receipt: hash=${result.receipt.transactionHash}, status=${result.receipt.status}, gas=${result.receipt.cumulativeGasUsed.toString()}`,
@@ -453,6 +454,7 @@ export default class SingularLiquidator
       const decoded = await this.errorHandler.explain(e, {
         saveTrace: true,
         creditAccount: acc.creditAccount,
+        step,
       });
       result = { ...result, success: false, error: e as Error, decoded };
     } finally {

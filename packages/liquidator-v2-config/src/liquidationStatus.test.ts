@@ -1,23 +1,39 @@
 import { describe, expect, it } from "vitest";
 
-import { accountStatus, resultStatus } from "./liquidationStatus.js";
+import {
+  accountStatus,
+  resultStatus,
+  type StatusInput,
+} from "./liquidationStatus.js";
 
-const success = { isError: false };
-const warning = { isError: true, error: "warning: not attempted" };
-const error = { isError: true, error: "execution reverted" };
+const success: StatusInput = {};
+const warning: StatusInput = {
+  error: {
+    code: "skipped",
+    reason: "zero-optimal-amount",
+    message: "not attempted",
+  },
+};
+const error: StatusInput = {
+  error: { code: "reverted", revert: "SafeTransferFailed" },
+};
 
 describe("resultStatus", () => {
   it("returns success when there is no error", () => {
     expect(resultStatus(success)).toBe("success");
   });
 
-  it("returns warning when error contains 'warning:'", () => {
+  it("returns warning for a skipped error", () => {
     expect(resultStatus(warning)).toBe("warning");
   });
 
   it("returns error for other errors", () => {
     expect(resultStatus(error)).toBe("error");
-    expect(resultStatus({ isError: true })).toBe("error");
+    expect(
+      resultStatus({
+        error: { code: "other", name: "Error", message: "boom" },
+      }),
+    ).toBe("error");
   });
 });
 

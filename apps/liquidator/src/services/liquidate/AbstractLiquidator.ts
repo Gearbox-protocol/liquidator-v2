@@ -81,7 +81,6 @@ export default abstract class AbstractLiquidator<
       gasUsed: 0n,
       calls: [],
       callsHuman: [],
-      isError: true,
       liquidatorPremium: 0n,
       gasCost: 0n,
       strategy: "none",

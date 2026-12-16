@@ -6,7 +6,7 @@ export type LiquidationStatus =
   | "error"
   | "market-blocked";
 
-export type StatusInput = Pick<OptimisticResult, "isError" | "error">;
+export type StatusInput = Pick<OptimisticResult, "error">;
 
 export interface AccountStatusOptions {
   /**
@@ -22,14 +22,14 @@ export interface AccountStatusOptions {
 
 /**
  * Status of a single liquidation result.
- * An error that contains `warning:` means the track did not attempt the liquidation.
+ * A `skipped` error means the track did not attempt the liquidation.
  * Never returns `market-blocked`: that is a verdict on the account, not on a track.
  */
 export function resultStatus(result: StatusInput): LiquidationStatus {
-  if (!result.isError) {
+  if (!result.error) {
     return "success";
   }
-  return result.error?.includes("warning:") ? "warning" : "error";
+  return result.error.code === "skipped" ? "warning" : "error";
 }
 
 /**

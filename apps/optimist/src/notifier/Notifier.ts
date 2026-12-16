@@ -191,7 +191,7 @@ export class Notifier {
     results: OptimisticResult[],
     totalSDK: number,
   ): Markdown {
-    const success = results?.filter(r => !r.isError)?.length ?? 0;
+    const success = results?.filter(r => !r.error)?.length ?? 0;
     const total = Math.max(results.length, totalSDK);
     return md`${md.bold(track.name)}: ${success}/${total}`;
   }

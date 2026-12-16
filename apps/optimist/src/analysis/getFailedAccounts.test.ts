@@ -27,12 +27,15 @@ function result(
     trackId,
     creditManager: CM,
     balancesBefore: { [ASSET]: "100" },
-    isError: outcome !== "success",
     error:
       outcome === "warning"
-        ? "warning: not attempted"
+        ? {
+            code: "skipped",
+            reason: "zero-optimal-amount",
+            message: "not attempted",
+          }
         : outcome === "error"
-          ? "execution reverted"
+          ? { code: "reverted", revert: "SafeTransferFailed" }
           : undefined,
   } as OptimisticResult;
 }

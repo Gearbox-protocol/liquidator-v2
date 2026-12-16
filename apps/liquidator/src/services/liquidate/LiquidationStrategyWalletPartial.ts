@@ -1,6 +1,7 @@
 import type { WalletPartialStrategyPreview } from "@gearbox-protocol/liquidator-v2-config";
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import { BaseError } from "viem";
+import { LiquidationSkippedError } from "../../errors/index.js";
 import LiquidationStrategyWalletBase from "./LiquidationStrategyWalletBase.js";
 import { OptimisticLTs } from "./OptimisticLTs.js";
 import type { MakeLiquidatableResult } from "./types.js";
@@ -36,7 +37,10 @@ export default class LiquidationStrategyWalletPartial extends LiquidationStrateg
         ignoreReservePrices,
       });
       if (!details.isPartiallyLiquidatable) {
-        throw new Error("warning: account cannot be partially liquidated");
+        throw new LiquidationSkippedError(
+          "not-partially-liquidatable",
+          "account cannot be partially liquidated",
+        );
       }
       this.assertLiquidatorEligible(details);
       const rawTx = await this.sdk.liquidations.buildPartialLiquidationTx({
