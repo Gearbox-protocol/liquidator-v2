@@ -25,7 +25,10 @@ export const REVERTED: OptimisticError = {
  * First item that matches. Throws when the fixture has none, so a refreshed fixture
  * that lacks the condition fails loudly
  */
-export function mustFind<T>(items: T[], predicate: (item: T) => boolean): T {
+export function mustFind<T>(
+  items: readonly T[],
+  predicate: (item: T) => boolean,
+): T {
   const found = items.find(predicate);
   if (found === undefined) {
     throw new Error(`fixture has no item matching ${predicate}`);
