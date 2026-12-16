@@ -1,3 +1,4 @@
+export * from "./fitRows";
 export * from "./formatters";
 export * from "./grafana";
 export * from "./md";

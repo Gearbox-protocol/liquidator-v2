@@ -145,12 +145,26 @@ function formatTrackFailure(
   return md`${trackName(failure.trackId, tracks)}: ${reason}`;
 }
 
-function formatTokenAmount(amount: TokenAmount): string {
+/**
+ * `1.2M USDC ($1.2M)`, or `1.2M USDC` when the token has no price
+ */
+export function formatTokenAmount(amount: TokenAmount): string {
   const value = Number(formatUnits(amount.value, amount.token.decimals));
   const result = `${compact.format(value)} ${amount.token.symbol}`;
   return amount.valueUsd === null
     ? result
-    : `${result} ($${compact.format(amount.valueUsd)})`;
+    : `${result} (${formatUsd(amount.valueUsd)})`;
+}
+
+/**
+ * `$1.2M`
+ */
+export function formatUsd(value: number): string {
+  return `$${compact.format(value)}`;
+}
+
+export function accountsWord(n: number): string {
+  return n === 1 ? "account" : "accounts";
 }
 
 /**
