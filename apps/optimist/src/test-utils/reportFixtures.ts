@@ -55,8 +55,8 @@ export function debtAccounts(state: TypedSDKState): CreditAccountData[] {
 }
 
 /**
- * Report of a run on the given state. Has no tracks, results, whitelist or market checks
- * unless `fields` sets them
+ * Report of a run on the given state. Has no tracks, results, whitelist, market checks
+ * or findings unless `fields` sets them
  */
 export function executionReport(
   sdkState: TypedSDKState,
@@ -72,6 +72,7 @@ export function executionReport(
     marketChecks: [],
     sdkState,
     gasPrice: 0n,
+    findings: [],
     ...fields,
   };
 }

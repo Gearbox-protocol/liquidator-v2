@@ -1,10 +1,12 @@
-import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
+import type {
+  ExecutionReport,
+  Finding,
+} from "@gearbox-protocol/liquidator-v2-config";
 import type { Address } from "viem";
-import type { INotification } from "../notifier";
 
 export interface ICheck {
   name: string;
-  check: (report: ExecutionReport) => Promise<INotification | undefined>;
+  check: (report: ExecutionReport) => Promise<Finding[]>;
 }
 
 /**

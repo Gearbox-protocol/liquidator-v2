@@ -15,7 +15,7 @@ import type { TypedSDK } from "../types";
 export interface IMarketCheck {
   readonly id: string;
   /**
-   * Synchronous filter over accounts that failed on service tracks. Must not send requests
+   * Synchronous filter over accounts that no service track liquidated. Must not send requests
    */
   matches: (account: CreditAccountData, sdk: TypedSDK) => boolean;
   run: (

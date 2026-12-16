@@ -596,6 +596,26 @@ export interface IOptimistExecutionSuccess extends IOptimistExecutionBase {
 }
 
 /**
+ * Summary of an optimist execution that produced a report but could not judge every account.
+ */
+export interface IOptimistExecutionInconclusive extends IOptimistExecutionBase {
+  status: "inconclusive";
+  /**
+   * Number of discovered liquidatable accounts
+   */
+  discovered: number;
+  /**
+   * Number of accounts that none of the liquidators could liquidate, exempt accounts are excluded
+   */
+  failed: number;
+  /**
+   * Number of accounts the run could not judge, because a track failed or an exemption
+   * could not be consulted. Always greater than zero
+   */
+  unverified: number;
+}
+
+/**
  * Summary of an optimist execution that failed before producing a report.
  */
 export interface IOptimistExecutionFailed extends IOptimistExecutionBase {
@@ -607,6 +627,7 @@ export interface IOptimistExecutionFailed extends IOptimistExecutionBase {
  */
 export type IOptimistExecutionSummary =
   | IOptimistExecutionSuccess
+  | IOptimistExecutionInconclusive
   | IOptimistExecutionFailed;
 
 /**

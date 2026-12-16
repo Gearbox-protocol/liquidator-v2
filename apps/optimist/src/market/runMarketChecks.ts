@@ -4,8 +4,8 @@ import {
   type CreditAccountData,
 } from "@gearbox-protocol/sdk/onchain";
 import type { Logger as ILogger } from "pino";
+import type { Address } from "viem";
 
-import type { FailedAccount } from "../analysis/getFailedAccounts";
 import type { TypedSDK } from "../types";
 import type { IMarketCheck } from "./types";
 
@@ -16,24 +16,24 @@ export interface RunMarketChecksOptions {
    */
   accounts: readonly CreditAccountData[];
   /**
-   * Accounts that failed on service tracks, the only ones that are checked
+   * Accounts that no service track liquidated, the only ones that are checked
    */
-  failed: readonly FailedAccount[];
+  candidates: readonly Address[];
   sdk: TypedSDK;
   logger: ILogger;
 }
 
 /**
- * Runs every check on the failed accounts it matches.
+ * Runs every check on the candidate accounts it matches.
  * A throw in `matches` yields a failed result for that account, a throw in `run`
  * yields a failed result for every account the check matched
  */
 export async function runMarketChecks(
   opts: RunMarketChecksOptions,
 ): Promise<MarketCheckResult[]> {
-  const { checks = [], accounts, failed, sdk, logger } = opts;
-  const failedAccounts = new AddressSet(failed.map(f => f.acc));
-  const candidates = accounts.filter(a => failedAccounts.has(a.creditAccount));
+  const { checks = [], accounts, sdk, logger } = opts;
+  const candidateSet = new AddressSet(opts.candidates);
+  const candidates = accounts.filter(a => candidateSet.has(a.creditAccount));
 
   const results = await Promise.all(
     checks.map(async check => {

@@ -9,6 +9,7 @@ import {
   type ExecutionReport,
   filterReportByRole,
   type MarketCheckResult,
+  type RoleFindings,
   reportRoles,
   type TrackReport,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -18,7 +19,7 @@ import axiosRetry from "axios-retry";
 import parseDuration from "parse-duration";
 import type { Logger as ILogger } from "pino";
 import { z } from "zod/v4";
-import { ExecutionAnalyzer, getFailedAccounts, getSummary } from "./analysis";
+import { ExecutionAnalyzer, getAccountTracks, getSummary } from "./analysis";
 import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
@@ -83,6 +84,7 @@ export default class Optimist {
       marketChecks: [],
       sdkState: this.sdk.state,
       gasPrice: 0n,
+      findings: [],
     };
     try {
       await this.#init();
@@ -123,6 +125,7 @@ export default class Optimist {
       );
       executionReport.marketChecks =
         await this.#runMarketChecks(executionReport);
+      executionReport.findings = await this.#buildFindings(executionReport);
       this.logger.info("finished");
     } catch (e) {
       this.logger.error(e);
@@ -135,7 +138,7 @@ export default class Optimist {
       resolve(this.config.containerOutDir, "output.json");
     await writeFile(exFile, json_stringify(executionReport), "utf-8");
     this.logger.info(`saved execution result to ${exFile}`);
-    await this.#analyze(executionReport);
+    await this.#notify(executionReport);
     await this.#uploadArtifacts();
     await this.#notifyAnvilManager(executionReport);
     this.logger.info(`Execution ${this.config.executionId} finished`);
@@ -227,40 +230,51 @@ export default class Optimist {
   }
 
   /**
-   * Checks accounts that failed on service tracks, whitelisted ones included
+   * Checks accounts that no service track liquidated, whitelisted ones included
    */
   async #runMarketChecks(
     executionReport: ExecutionReport,
   ): Promise<MarketCheckResult[]> {
-    const failed = getFailedAccounts(
+    const candidates = getAccountTracks(
       filterReportByRole(executionReport, "service"),
-      { useWhitelist: false, useMarketChecks: false },
-    );
+    )
+      .filter(a => !a.tracks.some(t => t.status === "success"))
+      .map(a => a.account);
     return runMarketChecks({
       checks: MARKET_CHECKS[this.config.network],
       accounts: this.sdk.plugins.accounts.accounts,
-      failed,
+      candidates,
       sdk: this.sdk,
       logger: this.logger,
     });
   }
 
-  async #analyze(report: ExecutionReport): Promise<void> {
-    if (!this.config.notifications) {
-      return;
-    }
+  /**
+   * One entry per role. Findings that do not depend on a role go into the entry of the first role
+   */
+  async #buildFindings(report: ExecutionReport): Promise<RoleFindings[]> {
     const analyzer = new ExecutionAnalyzer();
-    const notifier = new Notifier(this.config.notifications);
-    const executionFails = await analyzer.checkExecution(report);
+    const executionFindings = await analyzer.checkExecution(report);
     const roles = reportRoles(report);
     if (roles.length === 0) {
       roles.push("service");
     }
-    for (const [i, role] of roles.entries()) {
-      const roleReport = filterReportByRole(report, role);
-      const roleFails = await analyzer.checkRole(roleReport, role);
-      const fails = i === 0 ? [...executionFails, ...roleFails] : roleFails;
-      await notifier.notify(roleReport, role, fails);
+    return roles.map((role, i) => {
+      const findings = analyzer.checkRole(report, role);
+      return {
+        role,
+        findings: i === 0 ? [...findings, ...executionFindings] : findings,
+      };
+    });
+  }
+
+  async #notify(report: ExecutionReport): Promise<void> {
+    if (!this.config.notifications) {
+      return;
+    }
+    const notifier = new Notifier(this.config.notifications);
+    for (const roleFindings of report.findings) {
+      await notifier.notify(report, roleFindings);
     }
   }
 

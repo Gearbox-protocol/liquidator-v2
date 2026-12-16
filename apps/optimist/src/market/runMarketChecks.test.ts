@@ -4,7 +4,6 @@ import type { Logger as ILogger } from "pino";
 import type { Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FailedAccount } from "../analysis/getFailedAccounts";
 import type { TypedSDK } from "../types";
 import {
   type RunMarketChecksOptions,
@@ -19,10 +18,6 @@ const CM: Address = "0x4444444444444444444444444444444444444444";
 
 function account(creditAccount: Address): CreditAccountData {
   return { creditAccount, creditManager: CM } as CreditAccountData;
-}
-
-function failed(acc: Address): FailedAccount {
-  return { acc: acc.toLowerCase() as Address, cm: CM };
 }
 
 function verdict(
@@ -85,14 +80,15 @@ interface Setup {
 
 function setup(
   checks: IMarketCheck[] | undefined,
-  failedAccounts: Address[] = [ACC_1, ACC_2],
+  candidates: Address[] = [ACC_1, ACC_2],
 ): Setup {
   const logger: FakeLogger = { warn: vi.fn() };
   const sdk = {} as TypedSDK;
   const opts: RunMarketChecksOptions = {
     checks,
     accounts: [account(ACC_1), account(ACC_2), account(ACC_3)],
-    failed: failedAccounts.map(failed),
+    // lowercase, to check that candidates are matched regardless of the address case
+    candidates: candidates.map(a => a.toLowerCase() as Address),
     sdk,
     logger: logger as unknown as ILogger,
   };
@@ -105,7 +101,7 @@ describe("runMarketChecks", () => {
     expect(await runMarketChecks(opts)).toEqual([]);
   });
 
-  it("passes only failed accounts to a check", async () => {
+  it("passes only candidate accounts to a check", async () => {
     const check = fakeCheck({ id: "a" });
     const { opts, sdk } = setup([check]);
     await runMarketChecks(opts);
@@ -132,7 +128,7 @@ describe("runMarketChecks", () => {
     expect(check.run).not.toHaveBeenCalled();
   });
 
-  it("never runs a check when no account failed", async () => {
+  it("never runs a check when there are no candidates", async () => {
     const check = fakeCheck({ id: "a" });
     const { opts } = setup([check], []);
     expect(await runMarketChecks(opts)).toEqual([]);

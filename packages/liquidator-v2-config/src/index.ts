@@ -5,7 +5,6 @@ export type * from "./deleverage-liquidator.js";
 export type * from "./findings.js";
 export * from "./formatOptimisticRecord.js";
 export type * from "./full-liquidator.js";
-export * from "./liquidationStatus.js";
 export { NotificationsConfig } from "./notifications.js";
 export type * from "./optimist.js";
 export type * from "./partial-liquidator.js";

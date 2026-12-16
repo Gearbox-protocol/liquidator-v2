@@ -1,8 +1,10 @@
-import type {
-  ExecutionReport,
-  OptimisticResult,
-  TrackReport,
-  TrackRole,
+import {
+  type ExecutionReport,
+  filterReportByRole,
+  type OptimisticResult,
+  type RoleFindings,
+  type TrackReport,
+  type TrackRole,
 } from "@gearbox-protocol/liquidator-v2-config";
 import { AddressMap, hexEq } from "@gearbox-protocol/sdk/onchain";
 import { Markdown, md } from "@vlad-yakovlev/telegram-md";
@@ -13,6 +15,7 @@ import DI from "../di";
 import { Logger } from "../logger";
 import type { TypedSDK } from "../types";
 import { formatDuration, mdList } from "../utils";
+import { formatFinding } from "./formatFinding";
 import TelegramNotifier from "./TelegramNotifier";
 import type { INotification, INotifier } from "./types";
 
@@ -39,19 +42,20 @@ export class Notifier {
   }
 
   /**
-   * @param result report filtered by role
+   * @param report full report, used for the footer and the per-manager stats
+   * @param roleFindings the entry to render
    */
   public async notify(
-    result: ExecutionReport,
-    role: TrackRole,
-    failedChecks: INotification[],
+    report: ExecutionReport,
+    roleFindings: RoleFindings,
   ): Promise<void> {
-    if (role === "manual" && failedChecks.length === 0) {
+    const { role, findings } = roleFindings;
+    if (role === "manual" && findings.length === 0) {
       return;
     }
     try {
       this.logger.debug({ role }, "notifying");
-      const msgs = this.#generateMessages(result, role, failedChecks);
+      const msgs = this.#generateMessages(report, roleFindings);
       if (msgs.length > 0) {
         await Promise.all(this.#notifiers.map(n => n.notify(msgs)));
       }
@@ -61,12 +65,11 @@ export class Notifier {
   }
 
   #generateMessages(
-    result: ExecutionReport,
-    role: TrackRole,
-    failedChecks: INotification[],
+    report: ExecutionReport,
+    { role, findings }: RoleFindings,
   ): INotification[] {
-    const severe = failedChecks.some(e => e.severe);
-    const success = failedChecks.length === 0;
+    const severe = findings.some(f => f.severe);
+    const success = findings.length === 0;
     let title = "optimistic execution finished successfully";
     if (!success) {
       if (severe) {
@@ -75,17 +78,14 @@ export class Notifier {
         title = "optimistic execution finished with some warnings";
       }
     }
-    const emoji = success
-      ? "✅"
-      : failedChecks.some(c => c.severe)
-        ? "❌"
-        : "⚠️";
+    const emoji = success ? "✅" : severe ? "❌" : "⚠️";
 
     const header = this.#generateHeader(emoji, role, title);
-    const warnings = failedChecks.map(w =>
-      w.severe ? md`❌ ${w.md}` : md`⚠️ ${w.md}`,
-    );
-    const stats = this.#generateStats(result);
+    const warnings = findings.map(f => {
+      const text = formatFinding(f, this.sdk, report.tracks);
+      return f.severe ? md`❌ ${text}` : md`⚠️ ${text}`;
+    });
+    const stats = this.#generateStats(filterReportByRole(report, role));
     const footer = this.#generateFooter(this.sdk.currentBlock, role, undefined);
 
     const messages = this.#splitMessage(

@@ -3,6 +3,7 @@ import type { GearboxState } from "@gearbox-protocol/sdk/onchain";
 import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
 
+import type { RoleFindings } from "./findings.js";
 import type { OptimisticResult } from "./optimist.js";
 
 export type TypedSDKState = GearboxState<{
@@ -151,4 +152,9 @@ export interface ExecutionReport {
    * Gas price (wei) at execution block, from sdk.client.getGasPrice()
    */
   gasPrice: bigint;
+  /**
+   * What was concluded from the run, one entry per role.
+   * Every reader of the report renders these; none of them derives its own
+   */
+  findings: RoleFindings[];
 }

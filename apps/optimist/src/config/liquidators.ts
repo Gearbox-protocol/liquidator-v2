@@ -142,10 +142,6 @@ export const LiquidatorConfig = z
      * Delay before start, in minutes
      */
     delay: z.number().positive().optional(),
-    /**
-     * Disables zeroDiscovery warning for this track
-     */
-    disableZeroDiscoveryWarning: z.boolean().optional(),
     setup: SetupConfig.prefault({}),
   })
   .refine(v => !(v.role === "manual" && Object.keys(v.addresses).length), {
