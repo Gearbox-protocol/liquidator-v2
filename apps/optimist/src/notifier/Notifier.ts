@@ -4,12 +4,7 @@ import type {
   TrackReport,
   TrackRole,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import {
-  AddressMap,
-  findCuratorMarketConfigurator,
-  hexEq,
-} from "@gearbox-protocol/sdk/onchain";
+import { AddressMap, hexEq } from "@gearbox-protocol/sdk/onchain";
 import { Markdown, md } from "@vlad-yakovlev/telegram-md";
 import type { Logger as ILogger } from "pino";
 import type { Address } from "viem";
@@ -17,7 +12,7 @@ import type { Config, NotificationsConfig } from "../config";
 import DI from "../di";
 import { Logger } from "../logger";
 import type { TypedSDK } from "../types";
-import { formatDuration, marketsForCurator, mdList } from "../utils";
+import { formatDuration, mdList } from "../utils";
 import TelegramNotifier from "./TelegramNotifier";
 import type { INotification, INotifier } from "./types";
 
@@ -32,7 +27,6 @@ export class Notifier {
   public readonly logger!: ILogger;
 
   #notifiers: INotifier[];
-  #curator?: CuratorName;
 
   constructor(options: NotificationsConfig) {
     const notifiers: INotifier[] = [];
@@ -42,7 +36,6 @@ export class Notifier {
         break;
     }
     this.#notifiers = notifiers;
-    this.#curator = options.curator as CuratorName;
   }
 
   /**
@@ -58,11 +51,7 @@ export class Notifier {
     }
     try {
       this.logger.debug({ role }, "notifying");
-      let msgs = this.#generateMessages(result, role, failedChecks);
-      if (this.#curator) {
-        // only send severe messages for curators
-        msgs = msgs.filter(m => m.severe);
-      }
+      const msgs = this.#generateMessages(result, role, failedChecks);
       if (msgs.length > 0) {
         await Promise.all(this.#notifiers.map(n => n.notify(msgs)));
       }
@@ -140,17 +129,8 @@ export class Notifier {
   }
 
   #generateStats(report: ExecutionReport): Markdown[] {
-    // for curators, we don't want to show the stats
-    if (this.#curator) {
-      return [];
-    }
-
     const grouped = new AddressMap<OptimisticResult[]>();
-    const markets = marketsForCurator(this.sdk, this.#curator);
-    const managers =
-      markets?.flatMap(m => m.creditManagers) ??
-      this.sdk.marketRegister.creditManagers;
-    for (const cm of managers) {
+    for (const cm of this.sdk.marketRegister.creditManagers) {
       grouped.upsert(cm.creditManager.address, []);
     }
     for (const r of report.results) {
@@ -221,7 +201,6 @@ export class Notifier {
     const tags = md.join(
       [
         extraHeaderTag,
-        this.#curator,
         network.toUpperCase(),
         role === "manual" ? role : undefined,
       ]
@@ -243,15 +222,6 @@ export class Notifier {
     ];
 
     const query = new URLSearchParams();
-    if (this.#curator) {
-      const mc = findCuratorMarketConfigurator(
-        this.#curator,
-        this.config.network,
-      );
-      if (mc) {
-        query.set("marketConfigurator", mc);
-      }
-    }
     if (role === "manual") {
       query.set("role", role);
     }

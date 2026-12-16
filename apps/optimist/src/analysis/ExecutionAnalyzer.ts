@@ -2,7 +2,6 @@ import type {
   ExecutionReport,
   TrackRole,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type { Logger as ILogger } from "pino";
 import DI from "../di";
 import { Logger } from "../logger";
@@ -48,9 +47,8 @@ export class ExecutionAnalyzer {
    */
   public async checkExecution(
     report: ExecutionReport,
-    curator?: CuratorName,
   ): Promise<INotification[]> {
-    return this.#run(this.#executionChecks, report, curator);
+    return this.#run(this.#executionChecks, report);
   }
 
   /**
@@ -60,22 +58,20 @@ export class ExecutionAnalyzer {
   public async checkRole(
     report: ExecutionReport,
     role: TrackRole,
-    curator?: CuratorName,
   ): Promise<INotification[]> {
-    return this.#run(this.#roleChecks[role], report, curator);
+    return this.#run(this.#roleChecks[role], report);
   }
 
   async #run(
     checks: ICheck[],
     report: ExecutionReport,
-    curator?: CuratorName,
   ): Promise<INotification[]> {
     const results: INotification[] = [];
 
     for (const check of checks) {
       this.logger.info(`Running ${check.name}`);
       try {
-        const fail = await check.check(report, curator);
+        const fail = await check.check(report);
         if (fail) {
           this.logger.info(`${check.name} failed`);
           results.push(fail);

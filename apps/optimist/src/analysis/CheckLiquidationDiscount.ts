@@ -1,5 +1,4 @@
 import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type { Markdown } from "@vlad-yakovlev/telegram-md";
 import { md } from "@vlad-yakovlev/telegram-md";
 import type { Address } from "viem";
@@ -25,14 +24,7 @@ export class CheckLiquidationDiscount
 {
   public readonly name = "liquidation-discount";
 
-  async check(
-    _report: ExecutionReport,
-    curator?: CuratorName,
-  ): Promise<INotification | undefined> {
-    if (curator) {
-      return undefined;
-    }
-
+  async check(_report: ExecutionReport): Promise<INotification | undefined> {
     const invalid: InvalidCM[] = [];
     for (const cm of this.sdk.marketRegister.creditManagers) {
       const {

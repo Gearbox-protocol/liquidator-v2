@@ -1,14 +1,10 @@
 import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type { Address } from "viem";
 import type { INotification } from "../notifier";
 
 export interface ICheck {
   name: string;
-  check: (
-    report: ExecutionReport,
-    curator?: CuratorName,
-  ) => Promise<INotification | undefined>;
+  check: (report: ExecutionReport) => Promise<INotification | undefined>;
 }
 
 /**

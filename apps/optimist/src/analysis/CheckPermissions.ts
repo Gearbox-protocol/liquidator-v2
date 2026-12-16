@@ -1,12 +1,11 @@
 import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
 import { iCreditFacadeV310Abi } from "@gearbox-protocol/sdk/abi/310/generated";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import { AddressMap, type CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Markdown } from "@vlad-yakovlev/telegram-md";
 import { md } from "@vlad-yakovlev/telegram-md";
 import type { Address } from "viem";
 import type { INotification } from "../notifier";
-import { marketsForCurator, mdList } from "../utils";
+import { mdList } from "../utils";
 import { AbstractInstanceCheck } from "./AbstractInstanceCheck";
 import type { ICheck, LiquidatorInstance } from "./types";
 
@@ -38,14 +37,7 @@ export class CheckPermissions extends AbstractInstanceCheck implements ICheck {
   // [instance.address][creditFacade.address] -> boolean
   #canLiquidateWhilePaused = new AddressMap<AddressMap<boolean>>();
 
-  async check(
-    _report: ExecutionReport,
-    curator?: CuratorName,
-  ): Promise<INotification | undefined> {
-    if (curator) {
-      return undefined;
-    }
-
+  async check(_report: ExecutionReport): Promise<INotification | undefined> {
     const failed: FailedInstance[] = [];
     for (const instance of this.instances) {
       const missing = await this.#analyzePermissions(instance);
@@ -115,13 +107,7 @@ export class CheckPermissions extends AbstractInstanceCheck implements ICheck {
     this.#canLiquidateWhilePaused.upsert(instance, instanceMap);
   }
 
-  #creditSuites(curator?: CuratorName): CreditSuite[] {
-    if (curator) {
-      return (
-        marketsForCurator(this.sdk, curator)?.flatMap(m => m.creditManagers) ??
-        []
-      );
-    }
+  #creditSuites(): CreditSuite[] {
     return this.sdk.marketRegister.creditManagers;
   }
 }

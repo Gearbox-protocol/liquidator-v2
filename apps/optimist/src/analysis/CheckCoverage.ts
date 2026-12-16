@@ -1,5 +1,4 @@
 import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import { TypedObjectUtils } from "@gearbox-protocol/sdk/onchain";
 import type { Markdown } from "@vlad-yakovlev/telegram-md";
 import { md } from "@vlad-yakovlev/telegram-md";
@@ -23,11 +22,11 @@ interface CheckCoverageOptions {
   title?: string;
   severe?: boolean;
   /**
-   * Whether whitelisted accounts are excluded. The whitelist is always ignored for curators
+   * Whether whitelisted accounts are excluded
    */
   useWhitelist?: boolean;
   /**
-   * Whether market-blocked accounts are excluded. Applies to curators too
+   * Whether market-blocked accounts are excluded
    */
   useMarketChecks?: boolean;
 }
@@ -61,12 +60,9 @@ export class CheckCoverage implements ICheck {
     this.#useMarketChecks = useMarketChecks;
   }
 
-  async check(
-    report: ExecutionReport,
-    curator?: CuratorName,
-  ): Promise<INotification | undefined> {
+  async check(report: ExecutionReport): Promise<INotification | undefined> {
     const failed = getFailedAccounts(report, {
-      useWhitelist: this.#useWhitelist && !curator,
+      useWhitelist: this.#useWhitelist,
       useMarketChecks: this.#useMarketChecks,
     });
 

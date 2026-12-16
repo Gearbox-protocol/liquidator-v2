@@ -2,7 +2,6 @@ import type {
   ExecutionReport,
   TrackReport,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
 import type { Markdown } from "@vlad-yakovlev/telegram-md";
 import { md } from "@vlad-yakovlev/telegram-md";
 import type { Config } from "../config";
@@ -33,14 +32,7 @@ export class CheckZeroDiscovery implements ICheck {
     this.#severe = opts.severe ?? true;
   }
 
-  async check(
-    report: ExecutionReport,
-    curator?: CuratorName,
-  ): Promise<INotification | undefined> {
-    if (curator) {
-      return undefined;
-    }
-
+  async check(report: ExecutionReport): Promise<INotification | undefined> {
     const disableZeroDiscoveryWarning = new Map(
       Object.entries(this.config.liquidators).map(([id, liq]) => [
         id,

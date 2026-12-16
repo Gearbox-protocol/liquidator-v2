@@ -17,7 +17,7 @@ export interface FailedAccount {
 
 export interface GetFailedAccountsOptions {
   /**
-   * Whitelisted accounts are never failed. Curator notifications and the manual role ignore the whitelist
+   * Whitelisted accounts are never failed. The manual role ignores the whitelist
    */
   useWhitelist: boolean;
   /**

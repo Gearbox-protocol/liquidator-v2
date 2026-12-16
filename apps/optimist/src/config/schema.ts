@@ -166,7 +166,7 @@ export const Config = z
       description: "Path to execution report inside optimist container",
       env: "OUTPUT_JSON",
     }),
-    notifications: z.array(NotificationsConfig).default([]),
+    notifications: NotificationsConfig.optional(),
     /**
      * This is optimist image version
      * This field is not used by optimist itself, but can be read by external executer from optimist config (see anvil-manager)

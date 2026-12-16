@@ -13,8 +13,7 @@ import {
   type TrackReport,
   type WhitelistEntry,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import { AddressSet, json_stringify } from "@gearbox-protocol/sdk/onchain";
+import { json_stringify } from "@gearbox-protocol/sdk/onchain";
 import axios, { isAxiosError } from "axios";
 import parseDuration from "parse-duration";
 import type { Logger as ILogger } from "pino";
@@ -29,7 +28,7 @@ import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
 import type { ITrack, TypedSDK } from "./types";
-import { marketsForCurator, timeout } from "./utils";
+import { timeout } from "./utils";
 
 export default class Optimist {
   @DI.Inject(DI.Config)
@@ -237,33 +236,22 @@ export default class Optimist {
     });
   }
 
-  async #analyze(executionReport: ExecutionReport): Promise<void> {
-    // should cache results shared by curators
+  async #analyze(report: ExecutionReport): Promise<void> {
+    if (!this.config.notifications) {
+      return;
+    }
     const analyzer = new ExecutionAnalyzer();
-    for (const n of this.config.notifications) {
-      const report = this.#filterExecutionReport(
-        executionReport,
-        n.curator as CuratorName,
-      );
-      if (!report) {
-        this.logger.warn(
-          `nothing to report for ${n.curator} on ${this.config.network}`,
-        );
-        continue;
-      }
-      const curator = n.curator as CuratorName;
-      const notifier = new Notifier(n);
-      const executionFails = await analyzer.checkExecution(report, curator);
-      const roles = reportRoles(report);
-      if (roles.length === 0) {
-        roles.push("service");
-      }
-      for (const [i, role] of roles.entries()) {
-        const roleReport = filterReportByRole(report, role);
-        const roleFails = await analyzer.checkRole(roleReport, role, curator);
-        const fails = i === 0 ? [...executionFails, ...roleFails] : roleFails;
-        await notifier.notify(roleReport, role, fails);
-      }
+    const notifier = new Notifier(this.config.notifications);
+    const executionFails = await analyzer.checkExecution(report);
+    const roles = reportRoles(report);
+    if (roles.length === 0) {
+      roles.push("service");
+    }
+    for (const [i, role] of roles.entries()) {
+      const roleReport = filterReportByRole(report, role);
+      const roleFails = await analyzer.checkRole(roleReport, role);
+      const fails = i === 0 ? [...executionFails, ...roleFails] : roleFails;
+      await notifier.notify(roleReport, role, fails);
     }
   }
 
@@ -284,30 +272,6 @@ export default class Optimist {
       this.logger.warn(e);
       return [];
     }
-  }
-
-  #filterExecutionReport(
-    executionReport: ExecutionReport,
-    curator?: CuratorName,
-  ): ExecutionReport | undefined {
-    // default to all curators (aka Gearbox internal)
-    if (!curator) {
-      return executionReport;
-    }
-    const markets = marketsForCurator(this.sdk, curator);
-    const managers = new AddressSet(
-      markets?.flatMap(m => m.creditManagers.map(c => c.creditManager.address)),
-    );
-    if (managers.size === 0) {
-      this.logger.warn(`no credit managers found for curator ${curator}`);
-      return undefined;
-    }
-    return {
-      ...executionReport,
-      results: executionReport.results.filter(r =>
-        managers.has(r.creditManager),
-      ),
-    };
   }
 
   async #notifyAnvilManager(report: ExecutionReport): Promise<void> {
