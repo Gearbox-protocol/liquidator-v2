@@ -1,3 +1,5 @@
+import type { ContainerExit } from "@gearbox-protocol/liquidator-v2-config";
+
 export interface AnvilOptions {
   trackId: string;
   forkURL: string;
@@ -12,7 +14,7 @@ export interface ContainerInfo {
   imageVersion: string;
 }
 
-export interface ContainerResult {
-  exitCode: number;
-  error?: unknown;
+export interface WaitContainersResult {
+  containerId: string;
+  exit: ContainerExit;
 }

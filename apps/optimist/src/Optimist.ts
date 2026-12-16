@@ -115,6 +115,8 @@ export default class Optimist {
           notApplicable: t.notApplicable,
           finished: t.finished,
           liquidatorError: t.liquidatorError,
+          anvil: t.anvil,
+          liquidator: t.liquidator,
         }),
       );
       executionReport.marketChecks =

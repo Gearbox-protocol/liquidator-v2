@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve as pathResolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import type { ContainerExit } from "@gearbox-protocol/liquidator-v2-config";
 import { iAliasedLossPolicyV310Abi } from "@gearbox-protocol/sdk/abi/310/generated";
 import { iDegenNFTV2Abi } from "@gearbox-protocol/sdk/abi/iDegenNFTV2";
 import type { AnvilClient } from "@gearbox-protocol/sdk/dev";
@@ -36,6 +37,11 @@ import { formatTs, getChain } from "./utils";
 export type TrackOptions = LiquidatorConfig;
 
 /**
+ * What a track produced, apart from its identity, timing and container exits
+ */
+type TrackOutcome = Pick<TrackResult, keyof TrackFile | "error">;
+
+/**
  * Amount of each underlying dealt to liquidator addresses, in whole tokens.
  * Deliberately way above any account debt, so that strategies spending the
  * liquidator's own funds never run out and no per-account math is needed
@@ -58,6 +64,10 @@ export default class Track implements ITrack {
   readonly #options: TrackOptions;
 
   #anvil?: AnvilClient;
+  #anvilContainer?: ContainerInfo;
+  #liquidatorContainer?: ContainerInfo;
+  #anvilExit?: ContainerExit;
+  #liquidatorExit?: ContainerExit;
   #status = "started";
 
   constructor(opts: TrackOptions) {
@@ -70,111 +80,149 @@ export default class Track implements ITrack {
       this.logger.info(`delaying start by ${this.#options.delay} minutes`);
       await setTimeout(this.#options.delay * 60_000);
     }
-    let anvilContainer: ContainerInfo | undefined;
-    let liquidatorContainer: ContainerInfo | undefined;
     const startedAt = new Date();
+    let outcome: TrackOutcome;
     try {
       this.logger?.debug({ startedAt }, "starting track");
-      anvilContainer = await this.docker.anvil({
-        blockNumber,
-        forkURL: this.#options.rpc?.value ?? this.config.originRPC.value,
-        image: this.config.anvilImage,
-        trackId: this.#options.id,
-        disableRateLimit:
-          this.#options.disableRateLimit ?? this.config.disableRateLimit,
-        anvilMemoryLimit: this.#options.anvilMemoryLimit,
-      });
-
-      const url = this.docker.getAnvilURL(this.#options.id);
-      this.logger.debug(`track will connect to anvil at ${url}`);
-      const chain = await getChain(url, this.config.network);
-      this.#anvil = createAnvilClient({
-        chain,
-        transport: http(url, { timeout: 240_000 }),
-      });
-
-      const startBlock = await this.anvil.getBlock({
-        blockTag: "latest",
-      });
-      const startBlockNumber = startBlock.number;
-      this.logger?.debug(
-        {
-          container: anvilContainer.id,
-          blockNumber,
-          startBlockNumber,
-          startBlockTimestamp: formatTs(startBlock),
-          tag: "timing",
-        },
-        "started anvil",
-      );
-      await this.anvil.setBlockTimestampInterval({ interval: 0 });
-
-      await this.#setup();
-      const endBlockNumber = await this.anvil.getBlockNumber();
-      const endBlock = await this.anvil.getBlock({
-        blockNumber: endBlockNumber,
-      });
-      this.logger?.debug(
-        {
-          endBlockNumber,
-          endBlockTimestamp: formatTs(endBlock),
-          blockDelta: endBlockNumber - startBlockNumber,
-          timestampDelta:
-            (endBlock?.timestamp ?? 0) - (startBlock?.timestamp ?? 0),
-          tag: "timing",
-        },
-        "setup complete",
-      );
-      liquidatorContainer = await this.#runLiquidator();
-      const trackFile = await this.#readTrackFile();
+      outcome = await this.#run(blockNumber);
       this.#status = "finished";
-      return {
-        id: this.#options.id,
-        name: this.#options.name,
-        start: startedAt,
-        version: liquidatorContainer.imageVersion,
-        end: new Date(),
-        ...trackFile,
-        results: trackFile.results.map(r => ({
-          ...r,
-          trackId: this.#options.id,
-        })),
-      };
     } catch (e) {
       this.#status = "failed";
       this.logger?.error(e);
-      return {
-        id: this.#options.id,
-        name: this.#options.name,
-        version: liquidatorContainer?.imageVersion ?? "",
-        error: `${e}`,
-        results: [],
-        finished: false,
-        start: startedAt,
-        end: new Date(),
-      };
+      outcome = { error: `${e}`, results: [], finished: false };
     } finally {
-      await this.docker.stop(
-        [anvilContainer?.id, liquidatorContainer?.id].filter(
-          Boolean,
-        ) as string[],
-      );
+      await this.#releaseContainers();
     }
+    return {
+      id: this.#options.id,
+      name: this.#options.name,
+      version: this.#liquidatorContainer?.imageVersion ?? "",
+      start: startedAt,
+      end: new Date(),
+      anvil: this.#anvilExit,
+      liquidator: this.#liquidatorExit,
+      ...outcome,
+    };
   }
 
-  async #runLiquidator(): Promise<ContainerInfo> {
-    const container = await this.docker.liquidator(this.#options);
+  async #run(blockNumber: bigint): Promise<TrackOutcome> {
+    const anvilContainer = await this.docker.anvil({
+      blockNumber,
+      forkURL: this.#options.rpc?.value ?? this.config.originRPC.value,
+      image: this.config.anvilImage,
+      trackId: this.#options.id,
+      disableRateLimit:
+        this.#options.disableRateLimit ?? this.config.disableRateLimit,
+      anvilMemoryLimit: this.#options.anvilMemoryLimit,
+    });
+    this.#anvilContainer = anvilContainer;
+
+    const url = this.docker.getAnvilURL(this.#options.id);
+    this.logger.debug(`track will connect to anvil at ${url}`);
+    const chain = await getChain(url, this.config.network);
+    this.#anvil = createAnvilClient({
+      chain,
+      transport: http(url, { timeout: 240_000 }),
+    });
+
+    const startBlock = await this.anvil.getBlock({
+      blockTag: "latest",
+    });
+    const startBlockNumber = startBlock.number;
     this.logger?.debug(
-      { container: container.id, version: container.imageVersion },
+      {
+        container: anvilContainer.id,
+        blockNumber,
+        startBlockNumber,
+        startBlockTimestamp: formatTs(startBlock),
+        tag: "timing",
+      },
+      "started anvil",
+    );
+    await this.anvil.setBlockTimestampInterval({ interval: 0 });
+
+    await this.#setup();
+    const endBlockNumber = await this.anvil.getBlockNumber();
+    const endBlock = await this.anvil.getBlock({
+      blockNumber: endBlockNumber,
+    });
+    this.logger?.debug(
+      {
+        endBlockNumber,
+        endBlockTimestamp: formatTs(endBlock),
+        blockDelta: endBlockNumber - startBlockNumber,
+        timestampDelta:
+          (endBlock?.timestamp ?? 0) - (startBlock?.timestamp ?? 0),
+        tag: "timing",
+      },
+      "setup complete",
+    );
+    await this.#runLiquidator(anvilContainer);
+    const trackFile = await this.#readTrackFile();
+    return {
+      ...trackFile,
+      results: trackFile.results.map(r => ({
+        ...r,
+        trackId: this.#options.id,
+      })),
+    };
+  }
+
+  /**
+   * Runs the liquidator until it exits or its anvil dies, whichever comes first.
+   * A liquidator whose anvil died is stopped, not left retrying against a dead node
+   */
+  async #runLiquidator(anvil: ContainerInfo): Promise<void> {
+    const liquidator = await this.docker.liquidator(this.#options);
+    this.#liquidatorContainer = liquidator;
+    this.logger?.debug(
+      { container: liquidator.id, version: liquidator.imageVersion },
       "started liquidator container",
     );
-    const { exitCode, error } = await this.docker.wait(container.id);
-    if (exitCode) {
-      this.logger?.error(`liquidator exited with error ${exitCode}: ${error}`);
+    const { containerId, exit } = await this.docker.wait([
+      liquidator.id,
+      anvil.id,
+    ]);
+    if (containerId === anvil.id) {
+      this.#anvilExit = exit;
+      this.logger.error(
+        `anvil exited with ${formatExit(exit)} before the liquidator, stopping the liquidator`,
+      );
+      await this.docker.stop([liquidator.id]);
+      return;
+    }
+    this.#liquidatorExit = exit;
+    if (exit.exitCode) {
+      this.logger?.error(`liquidator exited with ${formatExit(exit)}`);
     } else {
       this.logger.info("liquidator finished successfully");
     }
-    return container;
+  }
+
+  /**
+   * Records the container exits not seen yet, then removes the containers.
+   * Anvil is inspected before anything is stopped, so that only an exit of its own is recorded
+   */
+  async #releaseContainers(): Promise<void> {
+    const anvil = this.#anvilContainer;
+    const liquidator = this.#liquidatorContainer;
+    try {
+      if (anvil && !this.#anvilExit) {
+        this.#anvilExit = await this.docker.exitOf(anvil.id);
+        if (this.#anvilExit) {
+          this.logger.error(`anvil exited with ${formatExit(this.#anvilExit)}`);
+        }
+      }
+      if (liquidator && !this.#liquidatorExit) {
+        await this.docker.stop([liquidator.id]);
+        this.#liquidatorExit = await this.docker.exitOf(liquidator.id);
+      }
+    } catch (e) {
+      this.logger.error(`failed to inspect track containers: ${e}`);
+    }
+    await this.docker.remove(
+      [anvil?.id, liquidator?.id].filter((id): id is string => !!id),
+    );
   }
 
   /**
@@ -450,4 +498,8 @@ export default class Track implements ITrack {
   public get completed(): boolean {
     return this.#status === "finished" || this.#status === "failed";
   }
+}
+
+function formatExit({ exitCode, oomKilled }: ContainerExit): string {
+  return oomKilled ? `code ${exitCode} (oom killed)` : `code ${exitCode}`;
 }

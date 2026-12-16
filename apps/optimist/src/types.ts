@@ -1,4 +1,5 @@
-import type { NetworkType, OnchainSDK } from "@gearbox-protocol/sdk/onchain";
+import type { ContainerExit } from "@gearbox-protocol/liquidator-v2-config";
+import type { OnchainSDK } from "@gearbox-protocol/sdk/onchain";
 import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
 
@@ -23,6 +24,14 @@ export interface TrackResult extends TrackFile {
    * Error thrown by optimist while running the track or reading its results
    */
   error?: string;
+  /**
+   * Set when anvil exited on its own, before optimist stopped it
+   */
+  anvil?: ContainerExit;
+  /**
+   * Final state of the liquidator container. Absent when it was never started
+   */
+  liquidator?: ContainerExit;
 }
 
 export interface ITrack {

@@ -18,6 +18,25 @@ export type WhitelistEntry = ClientWhitelistItem;
  */
 export type TrackRole = "service" | "manual";
 
+/**
+ * Final state of a docker container that exited
+ */
+export interface ContainerExit {
+  /**
+   * Exit code of the container process. 137 is SIGKILL,
+   * 124 is the deadline of the `timeout` wrapper that anvil runs under
+   */
+  exitCode: number;
+  /**
+   * Docker killed the container for exceeding its memory limit
+   */
+  oomKilled: boolean;
+  /**
+   * When the container exited
+   */
+  finishedAt: Date;
+}
+
 export interface TrackReport {
   id: string;
   name: string;
@@ -50,6 +69,15 @@ export interface TrackReport {
    * Error from the end record of the track file: what terminated the liquidator
    */
   liquidatorError?: string;
+  /**
+   * Set when anvil exited on its own, before optimist stopped it.
+   * Nothing the track reported after `finishedAt` can be trusted
+   */
+  anvil?: ContainerExit;
+  /**
+   * Final state of the liquidator container. Absent when it was never started
+   */
+  liquidator?: ContainerExit;
 }
 
 /**
