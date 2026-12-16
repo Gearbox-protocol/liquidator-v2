@@ -56,7 +56,7 @@ function marketCheck(
 function report(
   results: OptimisticResult[],
   whitelist: Address[] = [],
-  marketChecks?: MarketCheckResult[],
+  marketChecks: MarketCheckResult[] = [],
 ): Pick<ExecutionReport, "results" | "whitelist" | "marketChecks"> {
   return {
     results,

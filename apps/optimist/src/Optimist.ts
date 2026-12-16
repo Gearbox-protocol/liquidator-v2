@@ -11,10 +11,10 @@ import {
   type MarketCheckResult,
   reportRoles,
   type TrackReport,
-  type WhitelistEntry,
 } from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify } from "@gearbox-protocol/sdk/onchain";
 import axios, { isAxiosError } from "axios";
+import axiosRetry from "axios-retry";
 import parseDuration from "parse-duration";
 import type { Logger as ILogger } from "pino";
 import { z } from "zod/v4";
@@ -79,6 +79,8 @@ export default class Optimist {
       end: new Date(),
       tracks: [],
       results: [],
+      whitelist: [],
+      marketChecks: [],
       sdkState: this.sdk.state,
       gasPrice: 0n,
     };
@@ -86,7 +88,7 @@ export default class Optimist {
       await this.#init();
       executionReport.sdkState = this.sdk.state;
       executionReport.gasPrice = await this.sdk.client.getGasPrice();
-      executionReport.whitelist = await this.#loadWhitelist();
+      await this.#loadWhitelist(executionReport);
       const delta = Math.ceil(Date.now() / 1000) - Number(this.sdk.timestamp);
       const blockTime = new Date(Number(this.sdk.timestamp) * 1000);
 
@@ -262,22 +264,38 @@ export default class Optimist {
     }
   }
 
-  async #loadWhitelist(): Promise<WhitelistEntry[]> {
+  /**
+   * Sets `whitelist` of the report, or `whitelistError` when the whitelist could not be loaded
+   */
+  async #loadWhitelist(report: ExecutionReport): Promise<void> {
     const { anvilManagerApiURL, network } = this.config;
     if (!anvilManagerApiURL) {
-      return [];
+      return;
     }
     const endpoint = `${anvilManagerApiURL}/whitelist/liquidator/${network}`;
+    const client = axios.create();
+    axiosRetry(client, {
+      retries: 3,
+      retryDelay: n => axiosRetry.exponentialDelay(n, undefined, 1000),
+    });
     try {
-      const resp = await axios.get(endpoint);
-      const result = z.array(clientWhitelistItemSchema).parse(resp.data);
-      this.logger.info(
-        `loaded ${result.length} whitelist entries for ${network}`,
-      );
-      return result;
+      const resp = await client.get(endpoint);
+      const parsed = z.array(clientWhitelistItemSchema).safeParse(resp.data);
+      if (!parsed.success) {
+        report.whitelistError = `invalid whitelist response: ${z.prettifyError(parsed.error)}`;
+      } else {
+        report.whitelist = parsed.data;
+        this.logger.info(
+          `loaded ${parsed.data.length} whitelist entries for ${network}`,
+        );
+      }
     } catch (e) {
-      this.logger.warn(e);
-      return [];
+      report.whitelistError = isAxiosError(e) ? e.message : `${e}`;
+    }
+    if (report.whitelistError) {
+      this.logger.warn(
+        `failed to load whitelist from ${endpoint}: ${report.whitelistError}`,
+      );
     }
   }
 

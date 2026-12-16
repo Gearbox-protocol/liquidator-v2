@@ -25,7 +25,8 @@ export interface RunMarketChecksOptions {
 
 /**
  * Runs every check on the failed accounts it matches.
- * A check that throws is logged and yields no results
+ * A throw in `matches` yields a failed result for that account, a throw in `run`
+ * yields a failed result for every account the check matched
  */
 export async function runMarketChecks(
   opts: RunMarketChecksOptions,
@@ -36,17 +37,49 @@ export async function runMarketChecks(
 
   const results = await Promise.all(
     checks.map(async check => {
-      try {
-        const matched = candidates.filter(a => check.matches(a, sdk));
-        if (matched.length === 0) {
-          return [];
+      const matched: CreditAccountData[] = [];
+      const results: MarketCheckResult[] = [];
+      for (const account of candidates) {
+        try {
+          if (check.matches(account, sdk)) {
+            matched.push(account);
+          }
+        } catch (e) {
+          results.push(failedCheckResult(check, account, e, logger));
         }
-        return await check.run(matched, sdk);
-      } catch (e) {
-        logger.warn(`market check ${check.id} failed: ${e}`);
-        return [];
       }
+      if (matched.length > 0) {
+        try {
+          results.push(...(await check.run(matched, sdk)));
+        } catch (e) {
+          results.push(
+            ...matched.map(a => failedCheckResult(check, a, e, logger)),
+          );
+        }
+      }
+      return results;
     }),
   );
   return results.flat();
+}
+
+function failedCheckResult(
+  check: IMarketCheck,
+  account: CreditAccountData,
+  e: unknown,
+  logger: ILogger,
+): MarketCheckResult {
+  const error = e instanceof Error ? e.message : `${e}`;
+  logger.warn(
+    { account: account.creditAccount, check: check.id, error },
+    `market check ${check.id} failed for ${account.creditAccount}`,
+  );
+  return {
+    check: check.id,
+    title: check.id,
+    account: account.creditAccount,
+    marketBlocked: false,
+    summary: `check failed: ${error}`,
+    error,
+  };
 }

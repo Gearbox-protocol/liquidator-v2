@@ -9,7 +9,8 @@ import type { TypedSDK } from "../types";
  * `sdk` is attached at the block every anvil forked from. Requests through `sdk.client` must be pinned
  * to `sdk.currentBlock`, so that the check sees the same state the liquidators did.
  *
- * A check that throws yields no results, so its accounts keep failing.
+ * `matches` should not throw. A throw from either method marks the affected accounts with a failed
+ * result: a throw in `matches` marks that account, a throw in `run` marks every account passed to it.
  */
 export interface IMarketCheck {
   readonly id: string;

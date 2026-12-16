@@ -38,11 +38,11 @@ export function getFailedAccounts(
     resultsByAcc.upsert(r.account, [...(resultsByAcc.get(r.account) ?? []), r]);
   }
   const whitelist = new AddressSet(
-    options.useWhitelist ? report.whitelist?.map(e => e.address) : [],
+    options.useWhitelist ? report.whitelist.map(e => e.address) : [],
   );
   const marketBlocked = new AddressSet(
     options.useMarketChecks
-      ? report.marketChecks?.filter(c => c.marketBlocked).map(c => c.account)
+      ? report.marketChecks.filter(c => c.marketBlocked).map(c => c.account)
       : [],
   );
 

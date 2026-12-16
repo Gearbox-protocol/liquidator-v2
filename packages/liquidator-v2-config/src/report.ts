@@ -102,6 +102,11 @@ export interface MarketCheckResult {
    * One-line explanation of the verdict, e.g. `available 2.91 USDC < required 32,851.04 USDC (10% of position)`
    */
   summary: string;
+  /**
+   * Set when the check threw for this account. `marketBlocked` is then `false` and carries
+   * no information, `title` is the check id and `summary` is `check failed: <error>`
+   */
+  error?: string;
 }
 
 export interface ExecutionReport {
@@ -124,14 +129,20 @@ export interface ExecutionReport {
    */
   results: OptimisticResult[];
   /**
-   * Account/CM/Token addresses that we do not need to alert about, if they cannot be liquidated
+   * Account/CM/Token addresses that we do not need to alert about, if they cannot be liquidated.
+   * Empty when no whitelist is configured or it could not be loaded
    */
-  whitelist?: WhitelistEntry[];
+  whitelist: WhitelistEntry[];
   /**
-   * Market check verdicts for accounts that failed on service tracks, passing ones included.
-   * Missing in reports produced before market checks were introduced
+   * Set when the whitelist could not be loaded, e.g. `Request failed with status code 503`.
+   * `whitelist` is then empty, and that says nothing about which accounts are whitelisted
    */
-  marketChecks?: MarketCheckResult[];
+  whitelistError?: string;
+  /**
+   * Market check results for the accounts that were checked, passing ones included.
+   * Empty when the network has no market checks
+   */
+  marketChecks: MarketCheckResult[];
   /**
    * Gearbox SDK state when it was attached
    */

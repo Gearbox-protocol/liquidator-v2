@@ -39,6 +39,21 @@ function verdict(
   };
 }
 
+function failedVerdict(
+  check: string,
+  acc: Address,
+  error: string,
+): MarketCheckResult {
+  return {
+    check,
+    title: check,
+    account: acc,
+    marketBlocked: false,
+    summary: `check failed: ${error}`,
+    error,
+  };
+}
+
 interface FakeCheckOptions {
   id: string;
   matches?: (account: CreditAccountData) => boolean;
@@ -125,27 +140,59 @@ describe("runMarketChecks", () => {
     expect(check.run).not.toHaveBeenCalled();
   });
 
-  it("drops results of a throwing check and runs the others", async () => {
+  it("marks only the account whose match threw and checks the others", async () => {
+    const check = fakeCheck({
+      id: "a",
+      matches: acc => {
+        if (acc.creditAccount === ACC_1) {
+          throw new Error("unexpected adapter");
+        }
+        return true;
+      },
+    });
+    const { opts, logger, sdk } = setup([check]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("a", ACC_1, "unexpected adapter"),
+      verdict("a", ACC_2, true),
+    ]);
+    expect(check.run).toHaveBeenCalledWith([account(ACC_2)], sdk);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { account: ACC_1, check: "a", error: "unexpected adapter" },
+      expect.any(String),
+    );
+  });
+
+  it("marks every matched account when run throws", async () => {
+    const check = fakeCheck({
+      id: "a",
+      run: async () => {
+        throw new Error("rpc error");
+      },
+    });
+    const { opts, logger } = setup([check]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("a", ACC_1, "rpc error"),
+      failedVerdict("a", ACC_2, "rpc error"),
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a throwing check affect the others", async () => {
     const broken = fakeCheck({
       id: "broken",
       run: async () => {
         throw new Error("rpc error");
       },
     });
-    const throwingMatch = fakeCheck({
-      id: "throwing-match",
-      matches: () => {
-        throw new Error("unexpected adapter");
-      },
-    });
     const ok = fakeCheck({ id: "ok" });
-    const { opts, logger } = setup([broken, throwingMatch, ok]);
-    const results = await runMarketChecks(opts);
-    expect(results).toEqual([
+    const { opts } = setup([broken, ok]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("broken", ACC_1, "rpc error"),
+      failedVerdict("broken", ACC_2, "rpc error"),
       verdict("ok", ACC_1, true),
       verdict("ok", ACC_2, true),
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
   it("concatenates results of several checks in check order", async () => {
