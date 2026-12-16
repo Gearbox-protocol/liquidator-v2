@@ -1,0 +1,146 @@
+import type {
+  ExecutionReport,
+  MarketCheckResult,
+  OptimisticError,
+  OptimisticResult,
+  TrackReport,
+  TypedSDKState,
+} from "@gearbox-protocol/liquidator-v2-config";
+import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
+import type { Address } from "viem";
+
+export const SKIPPED: OptimisticError = {
+  code: "skipped",
+  reason: "zero-optimal-amount",
+  message: "optimal liquidation amount is zero",
+};
+
+export const REVERTED: OptimisticError = {
+  code: "reverted",
+  step: "simulate",
+  revert: "SafeTransferFailed",
+};
+
+/**
+ * First item that matches. Throws when the fixture has none, so a refreshed fixture
+ * that lacks the condition fails loudly
+ */
+export function mustFind<T>(items: T[], predicate: (item: T) => boolean): T {
+  const found = items.find(predicate);
+  if (found === undefined) {
+    throw new Error(`fixture has no item matching ${predicate}`);
+  }
+  return found;
+}
+
+/**
+ * Every account of the fixture state, in state order
+ */
+export function stateAccounts(state: TypedSDKState): CreditAccountData[] {
+  const plugin = state.plugins.accounts;
+  if (!plugin.loaded) {
+    throw new Error("fixture state has no accounts");
+  }
+  return plugin.accounts;
+}
+
+/**
+ * Accounts of the fixture state that have debt, in state order
+ */
+export function debtAccounts(state: TypedSDKState): CreditAccountData[] {
+  return stateAccounts(state).filter(a => a.debt > 0n);
+}
+
+/**
+ * Report of a run on the given state. Has no tracks, results, whitelist or market checks
+ * unless `fields` sets them
+ */
+export function executionReport(
+  sdkState: TypedSDKState,
+  fields: Partial<ExecutionReport> = {},
+): ExecutionReport {
+  return {
+    id: "test",
+    start: new Date(0),
+    end: new Date(0),
+    tracks: [],
+    results: [],
+    whitelist: [],
+    marketChecks: [],
+    sdkState,
+    gasPrice: 0n,
+    ...fields,
+  };
+}
+
+/**
+ * Service track that ran to the end. `fields` sets the start record and anything that went wrong
+ */
+export function trackReport(
+  id: string,
+  fields: Partial<TrackReport> = {},
+): TrackReport {
+  return {
+    id,
+    name: id,
+    start: new Date(0),
+    end: new Date(0),
+    version: "test",
+    emergency: false,
+    role: "service",
+    finished: true,
+    ...fields,
+  };
+}
+
+/**
+ * Result of a full liquidation of the account on the track. Succeeded unless `error` is given.
+ * Balances before are the account's balances in the fixture state
+ */
+export function optimisticResult(
+  ca: CreditAccountData,
+  trackId: string,
+  error?: OptimisticError,
+): OptimisticResult {
+  return {
+    strategy: "full",
+    trackId,
+    creditManager: ca.creditManager,
+    borrower: ca.owner,
+    account: ca.creditAccount,
+    gasUsed: 0n,
+    liquidatorPremium: 0n,
+    gasCost: 0n,
+    balancesBefore: Object.fromEntries(
+      ca.tokens.map(t => [t.token, t.balance]),
+    ),
+    balancesAfter: {},
+    hfBefore: ca.healthFactor,
+    hfAfter: 0n,
+    error,
+  };
+}
+
+export function marketCheck(
+  account: Address,
+  verdict: "blocked" | "passed" | "threw",
+  check = "test-check",
+): MarketCheckResult {
+  if (verdict === "threw") {
+    return {
+      check,
+      title: check,
+      account,
+      marketBlocked: false,
+      summary: "check failed: boom",
+      error: "boom",
+    };
+  }
+  return {
+    check,
+    title: "Test check",
+    account,
+    marketBlocked: verdict === "blocked",
+    summary: "test",
+  };
+}
