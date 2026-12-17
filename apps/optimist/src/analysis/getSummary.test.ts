@@ -1,3 +1,4 @@
+import type { IOptimistExecutionSummary } from "@gearbox-protocol/cli-utils";
 import type {
   ExecutionReport,
   Finding,
@@ -11,6 +12,7 @@ import {
   stateAccounts,
 } from "../test-utils/reportFixtures";
 import { loadFixtureState } from "../test-utils/sdkFixture";
+import { version } from "../version";
 import { getSummary } from "./getSummary";
 
 const STATE = loadFixtureState();
@@ -38,19 +40,36 @@ function reportWith(
   return executionReport(STATE, { findings, ...fields });
 }
 
+function expected(
+  fields: Partial<IOptimistExecutionSummary>,
+): IOptimistExecutionSummary {
+  return {
+    version,
+    startedAt: new Date(0).toISOString(),
+    executionId: "test",
+    network: STATE.network,
+    status: "healthy",
+    discovered: DISCOVERED,
+    failed: 0,
+    unverified: 0,
+    ...fields,
+  };
+}
+
 describe("getSummary", () => {
-  it("is failed when the report has an error", () => {
+  it("is alert with the error and zero counts when the run crashed", () => {
     const summary = getSummary(
       reportWith(
         [{ role: "service", findings: [accountFinding("failed-account", 0)] }],
         { error: "boom" },
       ),
     );
-    expect(summary.status).toBe("failed");
-    expect(summary).not.toHaveProperty("failed");
+    expect(summary).toEqual(
+      expected({ status: "alert", discovered: 0, error: "boom" }),
+    );
   });
 
-  it("is success with the number of failed accounts", () => {
+  it("is alert when some accounts failed", () => {
     const summary = getSummary(
       reportWith([
         {
@@ -68,15 +87,25 @@ describe("getSummary", () => {
         },
       ]),
     );
-    expect(summary).toMatchObject({
-      status: "success",
-      discovered: DISCOVERED,
-      failed: 2,
-    });
-    expect(summary).not.toHaveProperty("unverified");
+    expect(summary).toEqual(expected({ status: "alert", failed: 2 }));
   });
 
-  it("is inconclusive when some account is unverified, and carries both counts", () => {
+  it("is warning when some accounts are unverified", () => {
+    const summary = getSummary(
+      reportWith([
+        {
+          role: "service",
+          findings: [
+            accountFinding("unverified-account", 0),
+            accountFinding("unverified-account", 1),
+          ],
+        },
+      ]),
+    );
+    expect(summary).toEqual(expected({ status: "warning", unverified: 2 }));
+  });
+
+  it("is alert with both counts when some accounts failed and some are unverified", () => {
     const summary = getSummary(
       reportWith([
         {
@@ -89,12 +118,14 @@ describe("getSummary", () => {
         },
       ]),
     );
-    expect(summary).toMatchObject({
-      status: "inconclusive",
-      discovered: DISCOVERED,
-      failed: 1,
-      unverified: 2,
-    });
+    expect(summary).toEqual(
+      expected({ status: "alert", failed: 1, unverified: 2 }),
+    );
+  });
+
+  it("is healthy without an error when there are no account findings", () => {
+    const summary = getSummary(reportWith([{ role: "service", findings: [] }]));
+    expect(summary).toStrictEqual(expected({}));
   });
 
   it("counts only the service entry", () => {
@@ -110,6 +141,6 @@ describe("getSummary", () => {
         },
       ]),
     );
-    expect(summary).toMatchObject({ status: "success", failed: 0 });
+    expect(summary).toEqual(expected({}));
   });
 });

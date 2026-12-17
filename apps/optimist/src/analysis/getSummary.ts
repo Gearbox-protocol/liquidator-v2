@@ -1,4 +1,7 @@
-import type { IOptimistExecutionSummary } from "@gearbox-protocol/cli-utils";
+import type {
+  HealthStatusCode,
+  IOptimistExecutionSummary,
+} from "@gearbox-protocol/cli-utils";
 import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
 import { version } from "../version";
 
@@ -13,7 +16,14 @@ export function getSummary(report: ExecutionReport): IOptimistExecutionSummary {
     network: report.sdkState.network,
   };
   if (report.error) {
-    return { ...base, status: "failed" };
+    return {
+      ...base,
+      status: "alert",
+      discovered: 0,
+      failed: 0,
+      unverified: 0,
+      error: report.error,
+    };
   }
 
   const findings =
@@ -24,8 +34,11 @@ export function getSummary(report: ExecutionReport): IOptimistExecutionSummary {
   ).length;
   const state = report.sdkState.plugins.accounts;
   const discovered = state.loaded ? state.accounts.length : 0;
-  if (unverified > 0) {
-    return { ...base, status: "inconclusive", discovered, failed, unverified };
+  let status: HealthStatusCode = "healthy";
+  if (failed > 0) {
+    status = "alert";
+  } else if (unverified > 0) {
+    status = "warning";
   }
-  return { ...base, status: "success", discovered, failed };
+  return { ...base, status, discovered, failed, unverified };
 }

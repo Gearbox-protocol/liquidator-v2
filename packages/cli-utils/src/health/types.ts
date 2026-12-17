@@ -409,7 +409,8 @@ export interface IOptimistAccountsStats {
    */
   discovered: number;
   /**
-   * Turns to `alert` when some discovered accounts could not be liquidated
+   * Turns to `alert` when some discovered accounts could not be liquidated,
+   * and is `warning` when some accounts could not be judged
    */
   status: HealthStatusCode;
 }
@@ -559,9 +560,9 @@ export interface IMonitoringResult {
 }
 
 /**
- * Fields of every optimist execution summary.
+ * Summary that the optimist posts to anvil-manager after each execution.
  */
-export interface IOptimistExecutionBase {
+export interface IOptimistExecutionSummary {
   /**
    * Version of the optimist
    */
@@ -578,28 +579,11 @@ export interface IOptimistExecutionBase {
    * Network that the optimist ran on
    */
   network: NetworkType;
-}
-
-/**
- * Summary of an optimist execution that produced a report.
- */
-export interface IOptimistExecutionSuccess extends IOptimistExecutionBase {
-  status: "success";
   /**
-   * Number of discovered liquidatable accounts
+   * `alert` when the execution crashed or some accounts cannot be liquidated,
+   * `warning` when some accounts could not be judged, `healthy` otherwise
    */
-  discovered: number;
-  /**
-   * Number of accounts that none of the liquidators could liquidate, whitelisted accounts are excluded
-   */
-  failed: number;
-}
-
-/**
- * Summary of an optimist execution that produced a report but could not judge every account.
- */
-export interface IOptimistExecutionInconclusive extends IOptimistExecutionBase {
-  status: "inconclusive";
+  status: HealthStatusCode;
   /**
    * Number of discovered liquidatable accounts
    */
@@ -609,33 +593,22 @@ export interface IOptimistExecutionInconclusive extends IOptimistExecutionBase {
    */
   failed: number;
   /**
-   * Number of accounts the run could not judge, because a track failed or an exemption
-   * could not be consulted. Always greater than zero
+   * Number of accounts the run could not judge, because a track failed
+   * or an exemption could not be consulted
    */
   unverified: number;
+  /**
+   * Set when the execution crashed before producing a report. The counts are zero then
+   */
+  error?: string;
 }
-
-/**
- * Summary of an optimist execution that failed before producing a report.
- */
-export interface IOptimistExecutionFailed extends IOptimistExecutionBase {
-  status: "failed";
-}
-
-/**
- * Summary that the optimist posts to anvil-manager after each execution.
- */
-export type IOptimistExecutionSummary =
-  | IOptimistExecutionSuccess
-  | IOptimistExecutionInconclusive
-  | IOptimistExecutionFailed;
 
 /**
  * Latest optimist execution on a network, as returned by anvil-manager.
  */
-export type ScheduledOptimistInfo = IOptimistExecutionSummary & {
+export interface ScheduledOptimistInfo extends IOptimistExecutionSummary {
   /**
    * Time when anvil-manager received the summary, ISO 8601 string
    */
   finishedAt: string;
-};
+}
