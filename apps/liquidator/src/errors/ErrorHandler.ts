@@ -3,7 +3,11 @@ import events from "node:events";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
-import type { CommonSchema } from "@gearbox-protocol/liquidator-v2-config";
+import type {
+  CommonSchema,
+  LiquidationStep,
+  OptimisticError,
+} from "@gearbox-protocol/liquidator-v2-config";
 import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import {
   type Address,
@@ -14,6 +18,7 @@ import {
 } from "viem";
 import { DI } from "../di.js";
 import { type ILogger, Logger } from "../log/index.js";
+import { getOptimisticError } from "./getOptimisticError.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 import { traceFileName } from "./traceFileName.js";
@@ -24,6 +29,10 @@ export interface ExplainOptions {
    * Credit account the error belongs to, used to name the trace file
    */
   creditAccount?: Address;
+  /**
+   * Step of the optimistic liquidation that was running when the error was thrown
+   */
+  step?: LiquidationStep;
 }
 
 export interface ExplainedError {
@@ -31,7 +40,10 @@ export interface ExplainedError {
   shortMessage: string;
   longMessage: string;
   traceFile?: string;
+  error: OptimisticError;
 }
+
+type ExplainedText = Omit<ExplainedError, "error">;
 
 @DI.Injectable(DI.ErrorHandler)
 export class ErrorHandler {
@@ -45,23 +57,22 @@ export class ErrorHandler {
     error: unknown,
     opts: ExplainOptions = {},
   ): Promise<ExplainedError> {
+    if (error instanceof PreDecodedError) {
+      return error.decoded;
+    }
+    const optimisticError = getOptimisticError(error, opts.step);
     try {
-      return await this.#explain(error, opts);
+      return { ...(await this.#explain(error, opts)), error: optimisticError };
     } catch (e) {
       return {
         shortMessage: e instanceof Error ? e.message : String(e),
         longMessage: e instanceof Error ? e.message : String(e),
+        error: optimisticError,
       };
     }
   }
 
-  async #explain(
-    error: unknown,
-    opts: ExplainOptions,
-  ): Promise<ExplainedError> {
-    if (error instanceof PreDecodedError) {
-      return error.decoded;
-    }
+  async #explain(error: unknown, opts: ExplainOptions): Promise<ExplainedText> {
     if (error instanceof BaseError) {
       let traceFile: string | undefined;
       if (opts.saveTrace) {
@@ -235,7 +246,7 @@ export class ErrorHandler {
     return exitCode;
   }
 
-  #unwrapCause(e: Error): Pick<ExplainedError, "longMessage" | "shortMessage"> {
+  #unwrapCause(e: Error): Pick<ExplainedText, "longMessage" | "shortMessage"> {
     const shortMessage = e.message.split("\n")[0].slice(0, 128);
     let longMessage = e.message;
     if (e.cause) {

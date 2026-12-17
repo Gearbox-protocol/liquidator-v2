@@ -86,6 +86,9 @@ export const LiquidatorConfig = z
      * - a part of output file name
      * - a part of cast trace file names
      * - loki label
+     *
+     * An id made only of digits moves its track to the front of `liquidators`,
+     * because the config keys tracks by id, so it loses its place in the track priority
      */
     id: z
       .string()
@@ -142,10 +145,6 @@ export const LiquidatorConfig = z
      * Delay before start, in minutes
      */
     delay: z.number().positive().optional(),
-    /**
-     * Disables zeroDiscovery warning for this track
-     */
-    disableZeroDiscoveryWarning: z.boolean().optional(),
     setup: SetupConfig.prefault({}),
   })
   .refine(v => !(v.role === "manual" && Object.keys(v.addresses).length), {

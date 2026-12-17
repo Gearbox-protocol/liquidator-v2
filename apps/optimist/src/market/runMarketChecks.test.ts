@@ -4,7 +4,6 @@ import type { Logger as ILogger } from "pino";
 import type { Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FailedAccount } from "../analysis/getFailedAccounts";
 import type { TypedSDK } from "../types";
 import {
   type RunMarketChecksOptions,
@@ -21,10 +20,6 @@ function account(creditAccount: Address): CreditAccountData {
   return { creditAccount, creditManager: CM } as CreditAccountData;
 }
 
-function failed(acc: Address): FailedAccount {
-  return { acc: acc.toLowerCase() as Address, cm: CM };
-}
-
 function verdict(
   check: string,
   acc: Address,
@@ -36,6 +31,21 @@ function verdict(
     account: acc,
     marketBlocked,
     summary: `${check} summary`,
+  };
+}
+
+function failedVerdict(
+  check: string,
+  acc: Address,
+  error: string,
+): MarketCheckResult {
+  return {
+    check,
+    title: check,
+    account: acc,
+    marketBlocked: false,
+    summary: `check failed: ${error}`,
+    error,
   };
 }
 
@@ -70,14 +80,15 @@ interface Setup {
 
 function setup(
   checks: IMarketCheck[] | undefined,
-  failedAccounts: Address[] = [ACC_1, ACC_2],
+  candidates: Address[] = [ACC_1, ACC_2],
 ): Setup {
   const logger: FakeLogger = { warn: vi.fn() };
   const sdk = {} as TypedSDK;
   const opts: RunMarketChecksOptions = {
     checks,
     accounts: [account(ACC_1), account(ACC_2), account(ACC_3)],
-    failed: failedAccounts.map(failed),
+    // lowercase, to check that candidates are matched regardless of the address case
+    candidates: candidates.map(a => a.toLowerCase() as Address),
     sdk,
     logger: logger as unknown as ILogger,
   };
@@ -90,7 +101,7 @@ describe("runMarketChecks", () => {
     expect(await runMarketChecks(opts)).toEqual([]);
   });
 
-  it("passes only failed accounts to a check", async () => {
+  it("passes only candidate accounts to a check", async () => {
     const check = fakeCheck({ id: "a" });
     const { opts, sdk } = setup([check]);
     await runMarketChecks(opts);
@@ -117,7 +128,7 @@ describe("runMarketChecks", () => {
     expect(check.run).not.toHaveBeenCalled();
   });
 
-  it("never runs a check when no account failed", async () => {
+  it("never runs a check when there are no candidates", async () => {
     const check = fakeCheck({ id: "a" });
     const { opts } = setup([check], []);
     expect(await runMarketChecks(opts)).toEqual([]);
@@ -125,27 +136,59 @@ describe("runMarketChecks", () => {
     expect(check.run).not.toHaveBeenCalled();
   });
 
-  it("drops results of a throwing check and runs the others", async () => {
+  it("marks only the account whose match threw and checks the others", async () => {
+    const check = fakeCheck({
+      id: "a",
+      matches: acc => {
+        if (acc.creditAccount === ACC_1) {
+          throw new Error("unexpected adapter");
+        }
+        return true;
+      },
+    });
+    const { opts, logger, sdk } = setup([check]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("a", ACC_1, "unexpected adapter"),
+      verdict("a", ACC_2, true),
+    ]);
+    expect(check.run).toHaveBeenCalledWith([account(ACC_2)], sdk);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { account: ACC_1, check: "a", error: "unexpected adapter" },
+      expect.any(String),
+    );
+  });
+
+  it("marks every matched account when run throws", async () => {
+    const check = fakeCheck({
+      id: "a",
+      run: async () => {
+        throw new Error("rpc error");
+      },
+    });
+    const { opts, logger } = setup([check]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("a", ACC_1, "rpc error"),
+      failedVerdict("a", ACC_2, "rpc error"),
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a throwing check affect the others", async () => {
     const broken = fakeCheck({
       id: "broken",
       run: async () => {
         throw new Error("rpc error");
       },
     });
-    const throwingMatch = fakeCheck({
-      id: "throwing-match",
-      matches: () => {
-        throw new Error("unexpected adapter");
-      },
-    });
     const ok = fakeCheck({ id: "ok" });
-    const { opts, logger } = setup([broken, throwingMatch, ok]);
-    const results = await runMarketChecks(opts);
-    expect(results).toEqual([
+    const { opts } = setup([broken, ok]);
+    expect(await runMarketChecks(opts)).toEqual([
+      failedVerdict("broken", ACC_1, "rpc error"),
+      failedVerdict("broken", ACC_2, "rpc error"),
       verdict("ok", ACC_1, true),
       verdict("ok", ACC_2, true),
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
   it("concatenates results of several checks in check order", async () => {

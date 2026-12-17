@@ -3,6 +3,7 @@ import type { GearboxState } from "@gearbox-protocol/sdk/onchain";
 import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
 
+import type { RoleFindings } from "./findings.js";
 import type { OptimisticResult } from "./optimist.js";
 
 export type TypedSDKState = GearboxState<{
@@ -18,6 +19,25 @@ export type WhitelistEntry = ClientWhitelistItem;
  */
 export type TrackRole = "service" | "manual";
 
+/**
+ * Final state of a docker container that exited
+ */
+export interface ContainerExit {
+  /**
+   * Exit code of the container process. 137 is SIGKILL,
+   * 124 is the deadline of the `timeout` wrapper that anvil runs under
+   */
+  exitCode: number;
+  /**
+   * Docker killed the container for exceeding its memory limit
+   */
+  oomKilled: boolean;
+  /**
+   * When the container exited
+   */
+  finishedAt: Date;
+}
+
 export interface TrackReport {
   id: string;
   name: string;
@@ -25,10 +45,40 @@ export interface TrackReport {
   end: Date;
   version: string;
   emergency: boolean;
+  role: TrackRole;
   /**
-   * Missing in reports produced before roles were introduced, which means `service`
+   * Error thrown by optimist while running the track or reading its results:
+   * image pull, anvil start, fork setup, track file missing or not parseable
    */
-  role?: TrackRole;
+  error?: string;
+  /**
+   * Accounts the liquidator set out to attempt, from the start record of the track file.
+   * Absent when the liquidator died before it wrote the start record
+   */
+  queued?: Address[];
+  /**
+   * Accounts no strategy of the liquidator applies to, from the start record of the track file.
+   * Absent when the liquidator died before it wrote the start record
+   */
+  notApplicable?: Address[];
+  /**
+   * The track file ends with an end record that has no error:
+   * the liquidator attempted every queued account
+   */
+  finished: boolean;
+  /**
+   * Error from the end record of the track file: what terminated the liquidator
+   */
+  liquidatorError?: string;
+  /**
+   * Set when anvil exited on its own, before optimist stopped it.
+   * Nothing the track reported after `finishedAt` can be trusted
+   */
+  anvil?: ContainerExit;
+  /**
+   * Final state of the liquidator container. Absent when it was never started
+   */
+  liquidator?: ContainerExit;
 }
 
 /**
@@ -53,6 +103,11 @@ export interface MarketCheckResult {
    * One-line explanation of the verdict, e.g. `available 2.91 USDC < required 32,851.04 USDC (10% of position)`
    */
   summary: string;
+  /**
+   * Set when the check threw for this account. `marketBlocked` is then `false` and carries
+   * no information, `title` is the check id and `summary` is `check failed: <error>`
+   */
+  error?: string;
 }
 
 export interface ExecutionReport {
@@ -75,14 +130,20 @@ export interface ExecutionReport {
    */
   results: OptimisticResult[];
   /**
-   * Account/CM/Token addresses that we do not need to alert about, if they cannot be liquidated
+   * Account/CM/Token addresses that we do not need to alert about, if they cannot be liquidated.
+   * Empty when no whitelist is configured or it could not be loaded
    */
-  whitelist?: WhitelistEntry[];
+  whitelist: WhitelistEntry[];
   /**
-   * Market check verdicts for accounts that failed on service tracks, passing ones included.
-   * Missing in reports produced before market checks were introduced
+   * Set when the whitelist could not be loaded, e.g. `Request failed with status code 503`.
+   * `whitelist` is then empty, and that says nothing about which accounts are whitelisted
    */
-  marketChecks?: MarketCheckResult[];
+  whitelistError?: string;
+  /**
+   * Market check results for the accounts that were checked, passing ones included.
+   * Empty when the network has no market checks
+   */
+  marketChecks: MarketCheckResult[];
   /**
    * Gearbox SDK state when it was attached
    */
@@ -91,4 +152,9 @@ export interface ExecutionReport {
    * Gas price (wei) at execution block, from sdk.client.getGasPrice()
    */
   gasPrice: bigint;
+  /**
+   * What was concluded from the run, one entry per role.
+   * Every reader of the report renders these; none of them derives its own
+   */
+  findings: RoleFindings[];
 }

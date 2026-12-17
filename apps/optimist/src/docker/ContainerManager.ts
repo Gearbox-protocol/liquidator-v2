@@ -1,6 +1,7 @@
 import { setTimeout } from "node:timers/promises";
 
 import { uncensorMap } from "@gearbox-protocol/cli-utils";
+import type { ContainerExit } from "@gearbox-protocol/liquidator-v2-config";
 import type { NetworkType } from "@gearbox-protocol/sdk/onchain";
 import type {
   Container,
@@ -22,7 +23,12 @@ import {
   PIPELINE_STAGES,
 } from "./constants";
 import docker from "./docker";
-import type { AnvilOptions, ContainerInfo, ContainerResult } from "./types";
+import { toContainerExit } from "./toContainerExit";
+import type {
+  AnvilOptions,
+  ContainerInfo,
+  WaitContainersResult,
+} from "./types";
 
 const PREFIX: Record<NetworkType, string> = {
   Arbitrum: "arb",
@@ -84,62 +90,95 @@ export class ContainerManager {
     }
   }
 
+  /**
+   * Polls the containers until one of them exits
+   * @returns the container that exited first. When several are found exited
+   * in the same poll, the one that finished earliest
+   */
   public async wait(
-    containerId: string,
+    containerIds: string[],
     pollInterval = 10_000,
-  ): Promise<ContainerResult> {
-    // this has stopped working for some reason
-    // `docker wait <container id>` succeeds, but this just hangs forever:
-    // const status = await container.wait();
-    let running = true;
-    let exitCode = -1;
-    let error: unknown;
-    const container = this.#docker.getContainer(containerId);
-    while (running) {
-      try {
-        const info = await container.inspect();
-        // "created" "running" "paused" "restarting" "removing" "exited" "dead"
-        running = ["created", "running"].includes(info?.State?.Status);
-        exitCode = info?.State?.ExitCode ?? -1;
-      } catch (e) {
-        running = false;
-        error = e;
-      }
-      await setTimeout(running ? pollInterval : 0);
+  ): Promise<WaitContainersResult> {
+    if (containerIds.length === 0) {
+      throw new Error("no containers to wait for");
     }
-    return { exitCode, error };
+    // `container.wait()` hangs forever, although `docker wait <container id>` succeeds
+    for (;;) {
+      const exits = await Promise.all(containerIds.map(id => this.exitOf(id)));
+      let first: WaitContainersResult | undefined;
+      for (const [i, exit] of exits.entries()) {
+        if (exit && (!first || exit.finishedAt < first.exit.finishedAt)) {
+          first = { containerId: containerIds[i], exit };
+        }
+      }
+      if (first) {
+        return first;
+      }
+      await setTimeout(pollInterval);
+    }
   }
 
+  /**
+   * @returns final state of the container, `undefined` while it has not exited
+   */
+  public async exitOf(containerId: string): Promise<ContainerExit | undefined> {
+    const info = await retry(
+      () => this.#docker.getContainer(containerId).inspect(),
+      { retries: 3 },
+    );
+    return toContainerExit(info.State);
+  }
+
+  /**
+   * Stops and removes every container of the execution, exited ones included
+   */
   public async cleanup(executionId: string): Promise<void> {
     const containers = await this.#listOptimisticContainers(executionId);
     const names = containers.map(c => `${c.Names[0]} (${c.Id})`).join(", ");
-    this.logger.debug(`cleanup ${names.length} containers: ${names}`);
+    this.logger.debug(`cleanup ${containers.length} containers: ${names}`);
     await Promise.allSettled(
       containers.map(async c => {
         const container = docker.getContainer(c.Id);
-        try {
-          // print stats to diagnose why we have stuck container
-          const stats = await container.stats({
-            stream: false,
-            "one-shot": true,
-          });
-          this.logger.debug(stats, `stats for ${c.Names[0]} (${c.Id})`);
-        } catch (e) {
-          this.logger.error(
-            `failed to get stats for ${c.Names[0]} (${c.Id}): ${e}`,
-          );
+        if (c.State === "running") {
+          try {
+            // print stats to diagnose why we have stuck container
+            const stats = await container.stats({
+              stream: false,
+              "one-shot": true,
+            });
+            this.logger.debug(stats, `stats for ${c.Names[0]} (${c.Id})`);
+          } catch (e) {
+            this.logger.error(
+              `failed to get stats for ${c.Names[0]} (${c.Id}): ${e}`,
+            );
+          }
         }
-        await container.stop();
+        await container.remove({ force: true });
       }),
     );
   }
 
+  /**
+   * Stops the containers and keeps them, so that their final state can still be inspected
+   */
   public async stop(containerIds: string[]): Promise<void> {
     if (containerIds.length === 0) {
       return;
     }
     await Promise.allSettled(
       containerIds.map(id => docker.getContainer(id).stop()),
+    );
+  }
+
+  /**
+   * Removes the containers, killing the ones that still run
+   */
+  public async remove(containerIds: string[]): Promise<void> {
+    if (containerIds.length === 0) {
+      return;
+    }
+    await Promise.allSettled(
+      containerIds.map(id => docker.getContainer(id).remove({ force: true })),
     );
   }
 
@@ -209,7 +248,7 @@ export class ContainerManager {
         CAST_BIN: "/app/cast",
 
         OUT_DIR: CONTAINER_OUTPUT_DIR,
-        OUT_FILE_NAME: `${id}.json`,
+        OUT_FILE_NAME: `${id}.ndjson`,
         TRACE_FILE_SUFFIX: id,
 
         ...env,
@@ -314,6 +353,7 @@ export class ContainerManager {
     executionId: string,
   ): Promise<Docker.ContainerInfo[]> {
     const containers = await docker.listContainers({
+      all: true,
       filters: {
         label: [OPTIMISTIC_LABEL, `${EXECUTION_ID_LABEL}=${executionId}`],
       },
@@ -397,7 +437,6 @@ export class ContainerManager {
 
   #getHostConfig(): HostConfig {
     return {
-      AutoRemove: true,
       NetworkMode: this.#dockerNetwork,
       Binds: [`${this.config.hostOutDir}:${CONTAINER_OUTPUT_DIR}`],
       ExtraHosts: ["host.docker.internal:host-gateway"],

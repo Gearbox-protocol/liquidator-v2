@@ -358,57 +358,22 @@ export const CommonSchema = z.object({
   }),
 
   /**
-   * Directory to save json with optimistic liquidation results
+   * Directory to save the NDJSON file with optimistic liquidation results
    */
   outDir: z.string().default(".").register(zommandRegistry, {
     flags: "--out-dir <dir>",
-    description: "Directory to save json with optimistic liquidation results",
+    description:
+      "Directory to save the NDJSON file with optimistic liquidation results",
     env: "OUT_DIR",
   }),
   /**
-   * REST endpoint to POST json with optimistic liquidation results
-   */
-  outEndpoint: z.url().optional().register(zommandRegistry, {
-    flags: "--out-endpoint <url>",
-    description:
-      "REST endpoint to POST json with optimistic liquidation results",
-    env: "OUT_ENDPOINT",
-  }),
-  /**
-   * Headers for REST endpoint
-   */
-  outHeaders: z
-    .string()
-    .default("{}")
-    .transform(CensoredString.transform)
-    .register(zommandRegistry, {
-      flags: "--out-headers <headers>",
-      description: "Headers for REST endpoint",
-      env: "OUT_HEADERS",
-    }),
-  /**
-   * s3 bucket to upload json with optimistic liquidation results
-   */
-  outS3Bucket: z.string().optional().register(zommandRegistry, {
-    flags: "--out-s3-bucket <bucket>",
-    description: "S3 bucket to upload json with optimistic liquidation results",
-    env: "OUT_S3_BUCKET",
-  }),
-  /**
-   * s3 bucket path prefix
-   */
-  outS3Prefix: z.string().default("").register(zommandRegistry, {
-    flags: "--out-s3-prefix <prefix>",
-    description: "S3 bucket path prefix",
-    env: "OUT_S3_PREFIX",
-  }),
-  /**
-   * Filename of json with optimistic liquidation results for s3 or dir output
+   * Name of the NDJSON file with optimistic liquidation results, `.ndjson` is appended when it has no extension.
+   * Results are printed to the console when it is not set
    */
   outFileName: z.string().optional().register(zommandRegistry, {
     flags: "--out-file-name <name>",
     description:
-      "Filename of json with optimistic liquidation results for s3 or dir output",
+      "Name of the NDJSON file with optimistic liquidation results, printed to the console when not set",
     env: "OUT_FILE_NAME",
   }),
 

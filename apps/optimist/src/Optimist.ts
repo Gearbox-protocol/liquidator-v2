@@ -9,17 +9,17 @@ import {
   type ExecutionReport,
   filterReportByRole,
   type MarketCheckResult,
+  type RoleFindings,
   reportRoles,
   type TrackReport,
-  type WhitelistEntry,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CuratorName } from "@gearbox-protocol/sdk/model";
-import { AddressSet, json_stringify } from "@gearbox-protocol/sdk/onchain";
+import { json_stringify } from "@gearbox-protocol/sdk/onchain";
 import axios, { isAxiosError } from "axios";
+import axiosRetry from "axios-retry";
 import parseDuration from "parse-duration";
 import type { Logger as ILogger } from "pino";
 import { z } from "zod/v4";
-import { ExecutionAnalyzer, getFailedAccounts, getSummary } from "./analysis";
+import { ExecutionAnalyzer, getAccountTracks, getSummary } from "./analysis";
 import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
@@ -29,7 +29,7 @@ import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
 import type { ITrack, TypedSDK } from "./types";
-import { marketsForCurator, timeout } from "./utils";
+import { timeout } from "./utils";
 
 export default class Optimist {
   @DI.Inject(DI.Config)
@@ -80,14 +80,17 @@ export default class Optimist {
       end: new Date(),
       tracks: [],
       results: [],
+      whitelist: [],
+      marketChecks: [],
       sdkState: this.sdk.state,
       gasPrice: 0n,
+      findings: [],
     };
     try {
       await this.#init();
       executionReport.sdkState = this.sdk.state;
       executionReport.gasPrice = await this.sdk.client.getGasPrice();
-      executionReport.whitelist = await this.#loadWhitelist();
+      await this.#loadWhitelist(executionReport);
       const delta = Math.ceil(Date.now() / 1000) - Number(this.sdk.timestamp);
       const blockTime = new Date(Number(this.sdk.timestamp) * 1000);
 
@@ -107,14 +110,22 @@ export default class Optimist {
           id: t.id,
           name: t.name,
           emergency: !!this.config.liquidators[t.id]?.setup.emergencyMode,
-          role: this.config.liquidators[t.id]?.role,
+          role: this.config.liquidators[t.id].role,
           version: t.version,
           start: t.start,
           end: t.end,
+          error: t.error,
+          queued: t.queued,
+          notApplicable: t.notApplicable,
+          finished: t.finished,
+          liquidatorError: t.liquidatorError,
+          anvil: t.anvil,
+          liquidator: t.liquidator,
         }),
       );
       executionReport.marketChecks =
         await this.#runMarketChecks(executionReport);
+      executionReport.findings = await this.#buildFindings(executionReport);
       this.logger.info("finished");
     } catch (e) {
       this.logger.error(e);
@@ -127,7 +138,7 @@ export default class Optimist {
       resolve(this.config.containerOutDir, "output.json");
     await writeFile(exFile, json_stringify(executionReport), "utf-8");
     this.logger.info(`saved execution result to ${exFile}`);
-    await this.#analyze(executionReport);
+    await this.#notify(executionReport);
     await this.#uploadArtifacts();
     await this.#notifyAnvilManager(executionReport);
     this.logger.info(`Execution ${this.config.executionId} finished`);
@@ -219,95 +230,87 @@ export default class Optimist {
   }
 
   /**
-   * Checks accounts that failed on service tracks, whitelisted ones included
+   * Checks accounts that no service track liquidated, whitelisted ones included
    */
   async #runMarketChecks(
     executionReport: ExecutionReport,
   ): Promise<MarketCheckResult[]> {
-    const failed = getFailedAccounts(
+    const candidates = getAccountTracks(
       filterReportByRole(executionReport, "service"),
-      { useWhitelist: false, useMarketChecks: false },
-    );
+    )
+      .filter(a => !a.tracks.some(t => t.status === "success"))
+      .map(a => a.account);
     return runMarketChecks({
       checks: MARKET_CHECKS[this.config.network],
       accounts: this.sdk.plugins.accounts.accounts,
-      failed,
+      candidates,
       sdk: this.sdk,
       logger: this.logger,
     });
   }
 
-  async #analyze(executionReport: ExecutionReport): Promise<void> {
-    // should cache results shared by curators
+  /**
+   * One entry per role. Findings that do not depend on a role go into the entry of the first role
+   */
+  async #buildFindings(report: ExecutionReport): Promise<RoleFindings[]> {
     const analyzer = new ExecutionAnalyzer();
-    for (const n of this.config.notifications) {
-      const report = this.#filterExecutionReport(
-        executionReport,
-        n.curator as CuratorName,
-      );
-      if (!report) {
-        this.logger.warn(
-          `nothing to report for ${n.curator} on ${this.config.network}`,
-        );
-        continue;
-      }
-      const curator = n.curator as CuratorName;
-      const notifier = new Notifier(n);
-      const executionFails = await analyzer.checkExecution(report, curator);
-      const roles = reportRoles(report);
-      if (roles.length === 0) {
-        roles.push("service");
-      }
-      for (const [i, role] of roles.entries()) {
-        const roleReport = filterReportByRole(report, role);
-        const roleFails = await analyzer.checkRole(roleReport, role, curator);
-        const fails = i === 0 ? [...executionFails, ...roleFails] : roleFails;
-        await notifier.notify(roleReport, role, fails);
-      }
+    const executionFindings = await analyzer.checkExecution(report);
+    const roles = reportRoles(report);
+    if (roles.length === 0) {
+      roles.push("service");
+    }
+    return roles.map((role, i) => {
+      const findings = analyzer.checkRole(report, role);
+      return {
+        role,
+        findings: i === 0 ? [...findings, ...executionFindings] : findings,
+      };
+    });
+  }
+
+  async #notify(report: ExecutionReport): Promise<void> {
+    if (!this.config.notifications) {
+      return;
+    }
+    const notifier = new Notifier(this.config.notifications);
+    for (const roleFindings of report.findings) {
+      await notifier.notify(report, roleFindings);
     }
   }
 
-  async #loadWhitelist(): Promise<WhitelistEntry[]> {
+  /**
+   * Sets `whitelist` of the report, or `whitelistError` when the whitelist could not be loaded
+   */
+  async #loadWhitelist(report: ExecutionReport): Promise<void> {
     const { anvilManagerApiURL, network } = this.config;
     if (!anvilManagerApiURL) {
-      return [];
+      return;
     }
     const endpoint = `${anvilManagerApiURL}/whitelist/liquidator/${network}`;
+    const client = axios.create();
+    axiosRetry(client, {
+      retries: 3,
+      retryDelay: n => axiosRetry.exponentialDelay(n, undefined, 1000),
+    });
     try {
-      const resp = await axios.get(endpoint);
-      const result = z.array(clientWhitelistItemSchema).parse(resp.data);
-      this.logger.info(
-        `loaded ${result.length} whitelist entries for ${network}`,
-      );
-      return result;
+      const resp = await client.get(endpoint);
+      const parsed = z.array(clientWhitelistItemSchema).safeParse(resp.data);
+      if (!parsed.success) {
+        report.whitelistError = `invalid whitelist response: ${z.prettifyError(parsed.error)}`;
+      } else {
+        report.whitelist = parsed.data;
+        this.logger.info(
+          `loaded ${parsed.data.length} whitelist entries for ${network}`,
+        );
+      }
     } catch (e) {
-      this.logger.warn(e);
-      return [];
+      report.whitelistError = isAxiosError(e) ? e.message : `${e}`;
     }
-  }
-
-  #filterExecutionReport(
-    executionReport: ExecutionReport,
-    curator?: CuratorName,
-  ): ExecutionReport | undefined {
-    // default to all curators (aka Gearbox internal)
-    if (!curator) {
-      return executionReport;
+    if (report.whitelistError) {
+      this.logger.warn(
+        `failed to load whitelist from ${endpoint}: ${report.whitelistError}`,
+      );
     }
-    const markets = marketsForCurator(this.sdk, curator);
-    const managers = new AddressSet(
-      markets?.flatMap(m => m.creditManagers.map(c => c.creditManager.address)),
-    );
-    if (managers.size === 0) {
-      this.logger.warn(`no credit managers found for curator ${curator}`);
-      return undefined;
-    }
-    return {
-      ...executionReport,
-      results: executionReport.results.filter(r =>
-        managers.has(r.creditManager),
-      ),
-    };
   }
 
   async #notifyAnvilManager(report: ExecutionReport): Promise<void> {

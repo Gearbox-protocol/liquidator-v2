@@ -9,6 +9,7 @@ import type {
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 import { DI } from "../../di.js";
+import { LiquidationSkippedError } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
@@ -87,8 +88,9 @@ export default abstract class LiquidationStrategyPartialBase<
     ca: CreditAccountData,
   ): Promise<LoweredLTs> {
     if (!this.#liquidatorForCA(ca)) {
-      throw new Error(
-        "warning: account's credit manager is not registered in partial liquidator",
+      throw new LiquidationSkippedError(
+        "credit-manager-not-registered",
+        "account's credit manager is not registered in partial liquidator",
       );
     }
     return this.#lts.lower(ca, this.optimisticHF(ca));
@@ -125,8 +127,9 @@ export default abstract class LiquidationStrategyPartialBase<
       "found optimal liquidation",
     );
     if (optimalLiquidation.optimalAmount === 0n) {
-      throw new Error(
-        "warning: optimal liquidation amount is zero, account is either healthy enough or its debt is below min debt",
+      throw new LiquidationSkippedError(
+        "zero-optimal-amount",
+        "optimal liquidation amount is zero, account is either healthy enough or its debt is below min debt",
       );
     }
 
@@ -141,8 +144,9 @@ export default abstract class LiquidationStrategyPartialBase<
         if (optimalLiquidation.isOptimalRepayable) {
           throw new Error("optimal liquidation is not profitable or errored");
         } else {
-          throw new Error(
-            "warning: cannot liquidate while remaining within borrowing limits",
+          throw new LiquidationSkippedError(
+            "borrowing-limits",
+            "cannot liquidate while remaining within borrowing limits",
           );
         }
       }
@@ -159,8 +163,15 @@ export default abstract class LiquidationStrategyPartialBase<
         skipOnFailure: !optimalLiquidation.isOptimalRepayable,
       };
     } catch (e) {
+      if (e instanceof LiquidationSkippedError) {
+        throw e;
+      }
       if (!optimalLiquidation.isOptimalRepayable) {
-        throw new Error(`warning: ${e}`);
+        throw new LiquidationSkippedError(
+          "not-optimally-repayable",
+          e instanceof Error ? e.message : String(e),
+          { cause: e },
+        );
       }
       throw e;
     }
