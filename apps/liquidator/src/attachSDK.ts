@@ -41,6 +41,7 @@ export default async function attachSDK(): Promise<
     // we need prices to calculate things like numsplits
     ignoreUpdateablePrices: false,
   });
+  sdk.setAddressLabel(client.address, "Liquidator");
   // trying to set default numSplits for router v3.1 contract
   try {
     const router = sdk.routerFor(VERSION_RANGE_310) as RouterV310Contract;

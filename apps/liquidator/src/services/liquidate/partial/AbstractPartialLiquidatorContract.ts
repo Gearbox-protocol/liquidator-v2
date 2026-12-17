@@ -20,7 +20,6 @@ import { requestOpeningData } from "@gearbox-protocol/sdk/offchain";
 import type {
   CreditAccountData,
   CreditSuite,
-  OnchainSDK,
   OptimalPartialLiquidation,
   PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
@@ -76,9 +75,6 @@ export abstract class AbstractPartialLiquidatorContract
   >
   implements IPartialLiquidatorContract
 {
-  @DI.Inject(DI.SDK)
-  sdk!: OnchainSDK;
-
   @DI.Inject(DI.Client)
   client!: Client;
 

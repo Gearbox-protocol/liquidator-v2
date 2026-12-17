@@ -1,23 +1,33 @@
 import { spawn } from "node:child_process";
 import events from "node:events";
 import { createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
+import * as liquidatorAbis from "@gearbox-protocol/liquidator-contracts/abi";
 import type {
   CommonSchema,
   LiquidationStep,
   OptimisticError,
 } from "@gearbox-protocol/liquidator-v2-config";
-import { json_stringify, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import {
+  json_stringify,
+  type OnchainSDK,
+  SimulationError,
+} from "@gearbox-protocol/sdk/onchain";
+import {
+  type Abi,
   type Address,
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
   encodeFunctionData,
+  erc20Abi,
 } from "viem";
 import { DI } from "../di.js";
 import { type ILogger, Logger } from "../log/index.js";
+import { errorAbis } from "./abis.js";
+import { CastHome } from "./CastHome.js";
 import { getOptimisticError } from "./getOptimisticError.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
@@ -50,8 +60,16 @@ export class ErrorHandler {
   @DI.Inject(DI.Config)
   config!: CommonSchema;
 
+  @DI.Inject(DI.SDK)
+  sdk!: OnchainSDK;
+
   @Logger("ErrorHandler")
   log!: ILogger;
+
+  /**
+   * Prepared once, before the first cast run; resolves to undefined if that failed
+   */
+  #castHome?: Promise<CastHome | undefined>;
 
   public async explain(
     error: unknown,
@@ -116,7 +134,13 @@ export class ErrorHandler {
       return undefined;
     }
 
-    return this.#runCast(["run", "--rpc-url", anvilURL.value, hash]);
+    return this.#runCast([
+      "run",
+      "--prestate-tracer",
+      "--rpc-url",
+      anvilURL.value,
+      hash,
+    ]);
   }
 
   /**
@@ -135,7 +159,13 @@ export class ErrorHandler {
       return undefined;
     }
     if (e instanceof TransactionRevertedError) {
-      cast = ["run", "--rpc-url", anvilURL.value, e.receipt.transactionHash];
+      cast = [
+        "run",
+        "--prestate-tracer",
+        "--rpc-url",
+        anvilURL.value,
+        e.receipt.transactionHash,
+      ];
     } else {
       const simErr = e.walk(err => err instanceof SimulationError);
       if (simErr instanceof SimulationError) {
@@ -191,9 +221,20 @@ export class ErrorHandler {
       return undefined;
     }
 
+    let tracingConfig: string | undefined;
     try {
       const castArgs = [args[0], "--json", ...args.slice(1)];
       const traceId = traceFileName({ creditAccount, suffix: traceFileSuffix });
+      const castHome = await this.#getCastHome();
+      if (castHome) {
+        tracingConfig = await this.#writeTracingConfig(
+          castHome,
+          traceId,
+          creditAccount,
+        );
+      }
+      const env =
+        castHome && tracingConfig ? castHome.env(tracingConfig) : undefined;
       const traceFile = path.resolve(outDir, traceId);
       const out = createWriteStream(traceFile, "utf-8");
       await events.once(out, "open");
@@ -205,7 +246,7 @@ export class ErrorHandler {
       const command = [cmd, ...fullArgs].map(shellQuote).join(" ");
       const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
       this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
-      const exitCode = await this.#spawnPiped(cmd, fullArgs, out);
+      const exitCode = await this.#spawnPiped(cmd, fullArgs, out, env);
       out.end();
       // `timeout` exits with 124 when the deadline is reached
       if (useTimeout && exitCode === 124) {
@@ -215,6 +256,56 @@ export class ErrorHandler {
       return traceId;
     } catch (e) {
       this.log.warn(`failed to save trace: ${e}`);
+    } finally {
+      if (tracingConfig) {
+        await rm(tracingConfig, { force: true }).catch(() => {});
+      }
+    }
+  }
+
+  #getCastHome(): Promise<CastHome | undefined> {
+    this.#castHome ??= this.#createCastHome();
+    return this.#castHome;
+  }
+
+  async #createCastHome(): Promise<CastHome | undefined> {
+    const start = performance.now();
+    try {
+      const abis: Abi[] = [
+        ...this.sdk.contractAbis(),
+        ...Object.values(liquidatorAbis),
+        errorAbis,
+        erc20Abi,
+      ];
+      const home = await CastHome.create(abis);
+      const elapsed = Math.round(performance.now() - start);
+      this.log.debug(
+        `prepared cast home in ${elapsed}ms with ${home.signatures} signatures from ${abis.length} abis: ${home.dir}`,
+      );
+      return home;
+    } catch (e) {
+      const elapsed = Math.round(performance.now() - start);
+      this.log.warn(
+        `failed to prepare cast home in ${elapsed}ms, traces will not be labelled: ${e}`,
+      );
+      return undefined;
+    }
+  }
+
+  async #writeTracingConfig(
+    castHome: CastHome,
+    traceId: string,
+    creditAccount?: Address,
+  ): Promise<string | undefined> {
+    try {
+      const labels: Array<[Address, string]> = this.sdk.addressLabels();
+      if (creditAccount) {
+        labels.push([creditAccount, "Credit Account"]);
+      }
+      return await castHome.writeTracingConfig(traceId, labels);
+    } catch (e) {
+      this.log.warn(`failed to write cast tracing config: ${e}`);
+      return undefined;
     }
   }
 
@@ -226,9 +317,11 @@ export class ErrorHandler {
     cmd: string,
     args: string[],
     out: Writable,
+    env?: NodeJS.ProcessEnv,
   ): Promise<number> {
     const child = spawn(cmd, args, {
       stdio: ["ignore", "pipe", "pipe"],
+      env,
     });
     child.stdout.pipe(out, { end: false });
     let stderr = "";

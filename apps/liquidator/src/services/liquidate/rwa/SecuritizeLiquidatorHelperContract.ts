@@ -4,15 +4,11 @@ import {
   Create2Deployer,
   type EnsureExistsUsingPublicCreate2ReturnType,
 } from "@gearbox-protocol/sdk/dev";
-import type { OnchainSDK } from "@gearbox-protocol/sdk/onchain";
 import { DI } from "../../../di.js";
 import type Client from "../../Client.js";
 import { DeployableContract } from "../DeployableContract.js";
 
 export class SecuritizeLiquidatorHelperContract extends DeployableContract {
-  @DI.Inject(DI.SDK)
-  sdk!: OnchainSDK;
-
   @DI.Inject(DI.Client)
   client!: Client;
 
