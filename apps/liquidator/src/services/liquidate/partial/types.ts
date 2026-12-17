@@ -41,8 +41,9 @@ export interface IPartialLiquidatorContract {
    * Performs all actions necessary to make the contract ready for use
    * This includes deploying contracts if necessary, setting router, registering credit managers, etc.
    * Also re-reads token balances and conversion accounts when they are out of date
+   * @returns addresses of credit managers whose registration failed during this call and that are not whitelisted
    */
-  syncState: () => Promise<void>;
+  syncState: () => Promise<Address[]>;
   /**
    * Computes optimal partial liquidation off-chain via sdk, using this contract's optimal health factor
    * @param ca

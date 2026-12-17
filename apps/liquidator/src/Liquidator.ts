@@ -44,9 +44,8 @@ export default class Liquidator {
     await this.scanner.launch();
 
     if (this.config.optimistic) {
-      this.log.debug("optimistic liquidation finished, writing output");
-      await this.outputWriter.write();
-      this.log.debug("saved optimistic liquidation output, exiting");
+      await this.outputWriter.append({ type: "end" });
+      this.log.debug("optimistic liquidation finished, exiting");
       process.exit(0);
     }
 

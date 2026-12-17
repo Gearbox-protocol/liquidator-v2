@@ -119,7 +119,9 @@ export const Config = z
      */
     displayEmpty: z.boolean().default(true),
     /**
-     * Mapping of id (e.g. ts_partial) to config
+     * Mapping of id (e.g. ts_partial) to config.
+     * The order of the list is the priority of the tracks: report tracks, per-manager stats
+     * and the failures under an account follow it, and a message shows the first two failures
      */
     liquidators: z
       .array(LiquidatorConfig)
@@ -166,17 +168,7 @@ export const Config = z
       description: "Path to execution report inside optimist container",
       env: "OUTPUT_JSON",
     }),
-    /**
-     * Path to json file with credit account labels inside optimist container
-     * Failure to read this file is not fatal
-     */
-    accountLabelsFile: z.string().optional().register(zommandRegistry, {
-      flags: "--account-labels-file <path>",
-      description:
-        "Path to json array of { creditAccount, label } with credit account labels",
-      env: "ACCOUNT_LABELS_FILE",
-    }),
-    notifications: z.array(NotificationsConfig).default([]),
+    notifications: NotificationsConfig.optional(),
     /**
      * This is optimist image version
      * This field is not used by optimist itself, but can be read by external executer from optimist config (see anvil-manager)

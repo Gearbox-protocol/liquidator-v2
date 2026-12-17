@@ -2,10 +2,6 @@ import { CensoredString } from "@gearbox-protocol/cli-utils";
 import { z } from "zod/v4";
 
 export const TelegramConfig = z.object({
-  /**
-   * When undefined, defaults to all curators together (aka Gearbox internal)
-   */
-  curator: z.string().optional(),
   type: z.literal("telegram"),
   token: z.string().transform(CensoredString.transform),
   alertsChannel: z.string().startsWith("-").transform(CensoredString.transform),

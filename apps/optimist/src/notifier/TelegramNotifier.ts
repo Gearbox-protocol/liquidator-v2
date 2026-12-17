@@ -54,6 +54,7 @@ export default class TelegramNotifier implements INotifier {
       await this.#client.post("", {
         chat_id: channelId,
         parse_mode: "MarkdownV2",
+        link_preview_options: { is_disabled: true },
         text,
       });
       this.logger.info(`telegram ${severity} sent successfully`);

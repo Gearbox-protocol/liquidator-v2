@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { OptimisticResult } from "./optimist.js";
-import type { ExecutionReport, TrackReport } from "./report.js";
-import { filterReportByRole, getTrackRole, reportRoles } from "./trackRoles.js";
+import type { ExecutionReport, TrackReport, TrackRole } from "./report.js";
+import { filterReportByRole, reportRoles } from "./trackRoles.js";
 
-function track(id: string, role?: TrackReport["role"]): TrackReport {
+function track(id: string, role: TrackRole = "service"): TrackReport {
   return {
     id,
     name: id,
@@ -13,6 +13,7 @@ function track(id: string, role?: TrackReport["role"]): TrackReport {
     version: "test",
     emergency: false,
     role,
+    finished: true,
   };
 }
 
@@ -26,16 +27,6 @@ function report(tracks: TrackReport[]): ExecutionReport {
     results: tracks.map(t => result(t.id)),
   } as ExecutionReport;
 }
-
-describe("getTrackRole", () => {
-  it("defaults to service", () => {
-    expect(getTrackRole(track("full"))).toBe("service");
-  });
-
-  it("returns the declared role", () => {
-    expect(getTrackRole(track("wallet", "manual"))).toBe("manual");
-  });
-});
 
 describe("filterReportByRole", () => {
   const r = report([

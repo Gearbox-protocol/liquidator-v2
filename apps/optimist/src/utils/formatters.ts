@@ -1,12 +1,4 @@
-import { format, intervalToDuration } from "date-fns";
-
-export function formatDuration(interval: { start: Date; end: Date }): string {
-  const { hours, minutes, seconds } = intervalToDuration(interval);
-  return Object.entries({ hours, minutes, seconds })
-    .map(([k, v]) => (v ? `${v}${k.slice(0, 1)}` : undefined))
-    .filter(Boolean)
-    .join("");
-}
+import { format } from "date-fns";
 
 /**
  * Formats block timestamp or something that contains it

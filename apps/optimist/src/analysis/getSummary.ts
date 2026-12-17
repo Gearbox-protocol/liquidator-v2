@@ -1,34 +1,31 @@
 import type { IOptimistExecutionSummary } from "@gearbox-protocol/cli-utils";
-import {
-  type ExecutionReport,
-  filterReportByRole,
-} from "@gearbox-protocol/liquidator-v2-config";
+import type { ExecutionReport } from "@gearbox-protocol/liquidator-v2-config";
 import { version } from "../version";
-import { getFailedAccounts } from "./getFailedAccounts";
 
+/**
+ * Counts the findings of the `service` entry of `report.findings`
+ */
 export function getSummary(report: ExecutionReport): IOptimistExecutionSummary {
-  if (report.error) {
-    return {
-      version,
-      startedAt: report.start.toISOString(),
-      executionId: report.id,
-      network: report.sdkState.network,
-      status: "failed",
-    };
-  }
-
-  const failed = getFailedAccounts(filterReportByRole(report, "service"), {
-    useWhitelist: true,
-    useMarketChecks: true,
-  });
-  const state = report.sdkState.plugins.accounts;
-  return {
+  const base = {
     version,
     startedAt: report.start.toISOString(),
     executionId: report.id,
     network: report.sdkState.network,
-    status: "success",
-    discovered: state.loaded ? state.accounts.length : 0,
-    failed: failed.length,
   };
+  if (report.error) {
+    return { ...base, status: "failed" };
+  }
+
+  const findings =
+    report.findings.find(f => f.role === "service")?.findings ?? [];
+  const failed = findings.filter(f => f.type === "failed-account").length;
+  const unverified = findings.filter(
+    f => f.type === "unverified-account",
+  ).length;
+  const state = report.sdkState.plugins.accounts;
+  const discovered = state.loaded ? state.accounts.length : 0;
+  if (unverified > 0) {
+    return { ...base, status: "inconclusive", discovered, failed, unverified };
+  }
+  return { ...base, status: "success", discovered, failed };
 }

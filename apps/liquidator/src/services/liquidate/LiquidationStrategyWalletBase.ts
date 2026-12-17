@@ -16,7 +16,7 @@ import { AddressSet } from "@gearbox-protocol/sdk/onchain";
 import type { Address, Hex, TransactionReceipt } from "viem";
 import { encodeFunctionData, erc20Abi } from "viem";
 import { DI } from "../../di.js";
-import { errorAbis } from "../../errors/index.js";
+import { errorAbis, LiquidationSkippedError } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
@@ -131,8 +131,9 @@ export default abstract class LiquidationStrategyWalletBase<
       ],
     });
     if (balance < amount) {
-      throw new Error(
-        `warning: liquidator has ${this.sdk.tokensMeta.formatBN(token, balance, { symbol: true })}, needs ${this.sdk.tokensMeta.formatBN(token, amount, { symbol: true })}`,
+      throw new LiquidationSkippedError(
+        "insufficient-liquidator-balance",
+        `liquidator has ${this.sdk.tokensMeta.formatBN(token, balance, { symbol: true })}, needs ${this.sdk.tokensMeta.formatBN(token, amount, { symbol: true })}`,
       );
     }
     if (allowance >= amount) {
@@ -197,8 +198,9 @@ export default abstract class LiquidationStrategyWalletBase<
       const token = details.kycToken
         ? details.kycToken.symbol
         : "liquidated assets";
-      throw new Error(
-        `warning: liquidator is not whitelisted in ${details.kycProtocol} for ${token}`,
+      throw new LiquidationSkippedError(
+        "liquidator-not-eligible",
+        `liquidator is not whitelisted in ${details.kycProtocol} for ${token}`,
       );
     }
   }

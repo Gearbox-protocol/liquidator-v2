@@ -11,7 +11,11 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import { type Address, BaseError } from "viem";
 import { DI } from "../../di.js";
-import { errorAbis, isRevertedWith } from "../../errors/index.js";
+import {
+  errorAbis,
+  isRevertedWith,
+  LiquidationSkippedError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
@@ -139,16 +143,17 @@ export default abstract class LiquidationStrategyFullBase<
           account.healthFactor > WAD &&
           isRevertedWith(e as Error, "0x234b893b") // CreditAccountNotLiquidatableException())
         ) {
-          throw new Error("warning: credit account is not liquidatable", {
-            cause: e,
-          });
+          throw new LiquidationSkippedError(
+            "not-liquidatable",
+            "credit account is not liquidatable",
+            { cause: e },
+          );
         } else if (isRevertedWith(e as Error, "0x6b8c2b8c")) {
           // CreditAccountNotLiquidatableWithLossException()
-          throw new Error(
-            "warning: credit account is not liquidatable with loss",
-            {
-              cause: e,
-            },
+          throw new LiquidationSkippedError(
+            "not-liquidatable-with-loss",
+            "credit account is not liquidatable with loss",
+            { cause: e },
           );
         }
       }

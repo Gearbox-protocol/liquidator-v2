@@ -1,4 +1,5 @@
 import type {
+  HealthStatusCode,
   IPartialContractStatus,
   ITokenBalance,
 } from "@gearbox-protocol/cli-utils";
@@ -36,6 +37,10 @@ import { decodeAbiParameters, erc20Abi, isAddressEqual, parseAbi } from "viem";
 import { DI } from "../../../di.js";
 import type { ILogger } from "../../../log/index.js";
 import type Client from "../../Client.js";
+import type {
+  CreditAccountWhitelist,
+  WhitelistItem,
+} from "../../CreditAccountWhitelist.js";
 import type DeleverageService from "../../DeleverageService.js";
 import { DeployableContract } from "../DeployableContract.js";
 import type { LiquidationRequest } from "../types.js";
@@ -80,6 +85,9 @@ export abstract class AbstractPartialLiquidatorContract
   @DI.Inject(DI.Deleverage)
   deleverage!: DeleverageService;
 
+  @DI.Inject(DI.Whitelist)
+  whitelist!: CreditAccountWhitelist;
+
   public readonly version: number;
 
   #creditManagers = new AddressMap<ServedCreditManager>();
@@ -118,14 +126,15 @@ export abstract class AbstractPartialLiquidatorContract
     }
   }
 
-  public async syncState(): Promise<void> {
+  public async syncState(): Promise<Address[]> {
     if (!(await this.ensureDeployed())) {
-      return;
+      return [];
     }
-    await this.configure();
+    const failed = await this.configure();
     if (!this.config.optimistic && Date.now() >= this.refreshAfter) {
       await this.#refresh();
     }
+    return failed;
   }
 
   public get status(): IPartialContractStatus {
@@ -133,12 +142,16 @@ export abstract class AbstractPartialLiquidatorContract
       ...this.deployStatus,
       balances: this.#balances,
       creditManagers: this.#creditManagers.values().map(cm => {
-        const registered = cm.conversionAccount !== ADDRESS_0X0;
+        const { address } = cm.suite.creditManager;
+        let status: HealthStatusCode = "healthy";
+        if (this.#registrationFailed(cm)) {
+          status = this.#whitelistItem(address) ? "warning" : "alert";
+        }
         return {
-          address: cm.suite.creditManager.address,
+          address,
           registered: {
-            value: registered,
-            status: !registered && cm.registrationFailed ? "alert" : "healthy",
+            value: cm.conversionAccount !== ADDRESS_0X0,
+            status,
           },
         };
       }),
@@ -148,11 +161,12 @@ export abstract class AbstractPartialLiquidatorContract
   /**
    * Registers credit manager addresses in liquidator contract if necessary
    * Can be called multiple times, each time processes pending credit managers
+   * @returns addresses of processed credit managers whose registration failed and that are not whitelisted
    */
-  protected async configure(): Promise<void> {
+  protected async configure(): Promise<Address[]> {
     const pending = this.#creditManagers.values().filter(cm => cm.pending);
     if (pending.length === 0) {
-      return;
+      return [];
     }
     const accounts = await this.client.pub.multicall({
       allowFailure: false,
@@ -162,8 +176,9 @@ export abstract class AbstractPartialLiquidatorContract
     });
     this.logger.debug(`loaded ${accounts.length} liquidator credit accounts`);
 
+    const failed: Address[] = [];
     for (const [i, cm] of pending.entries()) {
-      const { name } = cm.suite.creditManager;
+      const { address, name } = cm.suite.creditManager;
       cm.conversionAccount = accounts[i];
       try {
         if (cm.conversionAccount === ADDRESS_0X0) {
@@ -187,9 +202,26 @@ export abstract class AbstractPartialLiquidatorContract
       } finally {
         cm.pending = false;
       }
+      if (this.#registrationFailed(cm) && !this.#whitelistItem(address)) {
+        failed.push(address);
+      }
     }
 
     this.logger.debug(`configured ${pending.length} credit managers`);
+    return failed;
+  }
+
+  /**
+   * Whether the credit manager has no conversion account because its registration failed
+   */
+  #registrationFailed(cm: ServedCreditManager): boolean {
+    return cm.registrationFailed && cm.conversionAccount === ADDRESS_0X0;
+  }
+
+  #whitelistItem(address: Address): WhitelistItem | undefined {
+    return (
+      this.whitelist.has(address, "hard") ?? this.whitelist.has(address, "soft")
+    );
   }
 
   protected async configureRouterAddress(router: Address): Promise<void> {

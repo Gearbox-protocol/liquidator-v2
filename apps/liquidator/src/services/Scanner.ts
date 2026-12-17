@@ -63,9 +63,8 @@ export class Scanner {
   }
 
   public async launch(): Promise<void> {
-    await this.liquidatorService.launch();
-
     await this.whitelist.start();
+    await this.liquidatorService.launch();
 
     const block = await this.client.pub.getBlock();
 

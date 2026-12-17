@@ -12,6 +12,7 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address, Hex } from "viem";
 import { DI } from "../../di.js";
+import { LiquidationSkippedError } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 
@@ -131,8 +132,9 @@ export class OptimisticLTs {
         continue;
       }
       if (balance > 10n && !feeds.has(token)) {
-        throw new Error(
-          "warning: account has tokens without reserve price feeds",
+        throw new LiquidationSkippedError(
+          "no-reserve-price-feed",
+          "account has tokens without reserve price feeds",
         );
       }
     }

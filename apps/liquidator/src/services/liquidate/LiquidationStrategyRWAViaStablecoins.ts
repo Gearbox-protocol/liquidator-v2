@@ -21,6 +21,7 @@ import { DI } from "../../di.js";
 import {
   type ErrorHandler,
   errorAbis,
+  LiquidationSkippedError,
   PreDecodedError,
   TransactionRevertedError,
 } from "../../errors/index.js";
@@ -123,7 +124,10 @@ export default class LiquidationStrategyRWAViaStablecoins
     const dsBalance = dsTok?.balance ?? 0n;
     const dsQuota = dsTok?.quota ?? 0n;
     if (dsBalance === 0n) {
-      throw new Error("warning: no DSToken balance on account");
+      throw new LiquidationSkippedError(
+        "no-rwa-balance",
+        "no DSToken balance on account",
+      );
     }
 
     const adapterContract = cs.creditManager.adapters.mustGet(
@@ -262,6 +266,7 @@ export default class LiquidationStrategyRWAViaStablecoins
       const decoded = await this.errorHandler.explain(e, {
         saveTrace: true,
         creditAccount: ca.creditAccount,
+        step: "make-liquidatable",
       });
       await this.client.anvil.revert({ id: snapshotId });
       this.logger.error(e, "error in makeLiquidatable");
@@ -295,8 +300,9 @@ export default class LiquidationStrategyRWAViaStablecoins
         this.logger.info(
           `account ${ca.creditAccount} cannot be liquidated via stablecoins yet`,
         );
-        throw new Error(
-          "warning: account cannot be liquidated via stablecoins",
+        throw new LiquidationSkippedError(
+          "not-liquidatable-via-stablecoins",
+          "account cannot be liquidated via stablecoins",
         );
       }
     } catch (e) {

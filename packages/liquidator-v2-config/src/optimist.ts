@@ -3,14 +3,127 @@ import type {
   PriceUpdate,
   RawTx,
 } from "@gearbox-protocol/sdk/onchain";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 
 export type Numberish = number | string | bigint;
 
 /**
+ * Step of an optimistic liquidation, in the order the liquidator runs them
+ */
+export type LiquidationStep =
+  /** Creating the conditions that make the account liquidatable on the fork */
+  | "make-liquidatable"
+  /** Gathering what the liquidation needs: route, amounts, price updates */
+  | "preview"
+  /** Writes the liquidation depends on, e.g. approvals */
+  | "prepare"
+  /** Simulating the liquidation call */
+  | "simulate"
+  /** Sending the transaction and reading the account after it */
+  | "send";
+
+/**
+ * Why a liquidator chose not to attempt an account
+ */
+export type SkipReason =
+  /** Full liquidation of a healthy account reverted with `CreditAccountNotLiquidatableException` */
+  | "not-liquidatable"
+  /** The loss policy refused the liquidation: `CreditAccountNotLiquidatableWithLossException` */
+  | "not-liquidatable-with-loss"
+  /** The account's credit manager is not registered in the partial liquidator contract */
+  | "credit-manager-not-registered"
+  /** The optimal partial liquidation amount is zero: the account is healthy enough or its debt is below the minimum */
+  | "zero-optimal-amount"
+  /** A partial liquidation cannot stay within the borrowing limits */
+  | "borrowing-limits"
+  /** The partial liquidation preview failed for an account whose optimal liquidation is not repayable */
+  | "not-optimally-repayable"
+  /** The account holds a token that has no reserve price feed */
+  | "no-reserve-price-feed"
+  /** The SDK says the account cannot be partially liquidated from a wallet */
+  | "not-partially-liquidatable"
+  /** The liquidator's wallet holds less of the underlying than the liquidation needs */
+  | "insufficient-liquidator-balance"
+  /** The liquidator is not allowed to receive the liquidated assets (KYC) */
+  | "liquidator-not-eligible"
+  /** The account holds none of the RWA token that the strategy redeems */
+  | "no-rwa-balance"
+  /** The RWA liquidator helper says the account cannot be liquidated via stablecoins */
+  | "not-liquidatable-via-stablecoins";
+
+/**
+ * The liquidator chose not to attempt the account. Not an error of the liquidator
+ */
+export interface OptimisticSkippedError {
+  code: "skipped";
+  reason: SkipReason;
+  /** Human-readable detail, e.g. `liquidator has 10 USDC, needs 1,200 USDC` */
+  message: string;
+}
+
+/**
+ * A call or a simulation reverted, and the revert data could be read
+ */
+export interface OptimisticRevertedError {
+  code: "reverted";
+  /** Step that was running. Absent when the liquidator could not tell */
+  step?: LiquidationStep;
+  /**
+   * What the contract reverted with: the custom error name (`SafeTransferFailed`),
+   * the `require` message, or the 4-byte selector when the error is in none of the liquidator's ABIs
+   */
+  revert: string;
+  /**
+   * Arguments of the custom error, as viem decoded them: bigints, strings, booleans,
+   * and arrays or objects of those. Absent when it has none
+   */
+  revertArgs?: readonly unknown[];
+  /** Function that was called, e.g. `liquidateCreditAccount` */
+  functionName?: string;
+  /**
+   * Address of the contract that was called: the credit facade, a liquidator contract or a helper.
+   */
+  contract?: Address;
+}
+
+/**
+ * The liquidation transaction was mined and reverted. A receipt carries no reason;
+ * the trace file of the result has it
+ */
+export interface OptimisticTxRevertedError {
+  code: "tx-reverted";
+  txHash: Hex;
+}
+
+/**
+ * Anything else: an RPC failure, a router that found no path, a bug
+ */
+export interface OptimisticOtherError {
+  code: "other";
+  /** Step that was running. Absent when the liquidator could not tell */
+  step?: LiquidationStep;
+  /** `name` of the outermost error, e.g. `HttpRequestError` */
+  name: string;
+  /**
+   * First line of the outermost error's message, followed by the `name` and the first line
+   * of its direct cause when it has one: `cant preview full liquidation: HttpRequestError: HTTP request failed`.
+   * At most 200 characters
+   */
+  message: string;
+}
+
+/**
+ * Why an optimistic liquidation did not liquidate the account
+ */
+export type OptimisticError =
+  | OptimisticSkippedError
+  | OptimisticRevertedError
+  | OptimisticTxRevertedError
+  | OptimisticOtherError;
+
+/**
  * Discriminator for the liquidation strategy that produced an {@link OptimisticResult}.
- * `none` is used when no strategy was applicable, or an error occurred before a
- * strategy could be selected.
+ * `none` is used when an error occurred before the strategy produced a result.
  */
 export type LiquidationStrategyKind =
   | "full"
@@ -357,10 +470,6 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
    */
   gasCost: N;
   /**
-   * True if errors accrued
-   */
-  isError: boolean;
-  /**
    * How much time it took to liquidate this account (ms)
    */
   duration?: number;
@@ -387,9 +496,9 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
    */
   hfAfter: N;
   /**
-   * Error occured during liquidation
+   * Why the account was not liquidated. Absent when the liquidation succeeded
    */
-  error?: string;
+  error?: OptimisticError;
   /**
    * In case of error, name of the cast json trace file: `<credit account>_<suffix>.json`, where suffix is
    * `TRACE_FILE_SUFFIX` (the track id in optimist) or random
@@ -439,3 +548,54 @@ export type OptimisticResult<
   N extends Numberish = Numberish,
   K extends LiquidationStrategyKind = LiquidationStrategyKind,
 > = OptimisticResultByKind<N>[K];
+
+/**
+ * First line of the track file, written once the scanner has selected the accounts
+ * and before any of them is attempted. Every account the scanner selected is in exactly one
+ * of the two lists
+ */
+export interface OptimisticStartRecord<N extends Numberish = Numberish> {
+  type: "start";
+  /**
+   * Block the liquidator started from
+   */
+  startBlock: N;
+  /**
+   * Accounts the liquidator will attempt, in that order: one of its strategies applies to each
+   */
+  queued: Address[];
+  /**
+   * Accounts the scanner selected that no strategy of the liquidator applies to,
+   * e.g. accounts without an RWA underlying on the RWA track. They are not attempted
+   * and get no result record. Written up front, so that it is known even if the liquidator dies later
+   */
+  notApplicable: Address[];
+}
+
+/**
+ * One line per attempted account, written as soon as the attempt is over
+ */
+export interface OptimisticResultRecord<N extends Numberish = Numberish> {
+  type: "result";
+  result: OptimisticResult<N>;
+}
+
+/**
+ * Last line of the track file. Missing when the liquidator was killed
+ */
+export interface OptimisticEndRecord {
+  type: "end";
+  /**
+   * Error that terminated the liquidator, from its top-level error handlers.
+   * Absent when every queued account was attempted
+   */
+  error?: string;
+}
+
+/**
+ * One line of the NDJSON track file `<track id>.ndjson`
+ */
+export type OptimisticRecord<N extends Numberish = Numberish> =
+  | OptimisticStartRecord<N>
+  | OptimisticResultRecord<N>
+  | OptimisticEndRecord;

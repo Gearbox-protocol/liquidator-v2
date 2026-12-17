@@ -253,6 +253,8 @@ export interface IPartialContractCreditManager {
    * will open the account during the first liquidation.
    * It turns to `alert` when the value is `false` and the liquidator's attempt to register
    * the credit manager failed since the last restart.
+   * It is `warning` instead of `alert` while the credit manager address has a non-expired entry
+   * in the hard or the soft whitelist.
    */
   registered: HealthStatusValue<boolean>;
 }
@@ -594,6 +596,26 @@ export interface IOptimistExecutionSuccess extends IOptimistExecutionBase {
 }
 
 /**
+ * Summary of an optimist execution that produced a report but could not judge every account.
+ */
+export interface IOptimistExecutionInconclusive extends IOptimistExecutionBase {
+  status: "inconclusive";
+  /**
+   * Number of discovered liquidatable accounts
+   */
+  discovered: number;
+  /**
+   * Number of accounts that none of the liquidators could liquidate, exempt accounts are excluded
+   */
+  failed: number;
+  /**
+   * Number of accounts the run could not judge, because a track failed or an exemption
+   * could not be consulted. Always greater than zero
+   */
+  unverified: number;
+}
+
+/**
  * Summary of an optimist execution that failed before producing a report.
  */
 export interface IOptimistExecutionFailed extends IOptimistExecutionBase {
@@ -605,6 +627,7 @@ export interface IOptimistExecutionFailed extends IOptimistExecutionBase {
  */
 export type IOptimistExecutionSummary =
   | IOptimistExecutionSuccess
+  | IOptimistExecutionInconclusive
   | IOptimistExecutionFailed;
 
 /**

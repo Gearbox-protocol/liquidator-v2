@@ -22,4 +22,4 @@ tmp/
 *.local.toml
 
 # Optimistic output
-output/
+/output/
