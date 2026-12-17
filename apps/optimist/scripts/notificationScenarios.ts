@@ -12,7 +12,10 @@ import type {
   TypedSDKState,
   WhitelistEntry,
 } from "@gearbox-protocol/liquidator-v2-config";
-import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
+import type {
+  CreditAccountData,
+  IPriceOracleContract,
+} from "@gearbox-protocol/sdk/onchain";
 import { type Address, isAddressEqual } from "viem";
 
 import {
@@ -21,6 +24,7 @@ import {
   stateAccounts,
   trackReport,
 } from "../src/test-utils/reportFixtures";
+import { loadFixtureSdk } from "../src/test-utils/sdkFixture";
 
 export interface ScenarioContext {
   /** Fixture state after the scenario's `patch` */
@@ -77,10 +81,10 @@ type SuiteState = MarketState["creditManagers"][number];
 // Tracks of latitude/config/optimist.eth.yml
 const TRACKS: TrackDefinition[] = [
   { id: "full", name: "Full", role: "service" },
-  { id: "loss_policy", name: "Loss Policy", role: "service" },
-  { id: "rwa", name: "RWA Via Stablecoins", role: "service" },
   { id: "partial", name: "Partial", role: "service" },
   { id: "deleverage", name: "Deleverage", role: "service" },
+  { id: "loss_policy", name: "Loss Policy", role: "service" },
+  { id: "rwa", name: "RWA Via Stablecoins", role: "service" },
   { id: "wallet_full", name: "Wallet Full", role: "manual" },
   { id: "wallet_partial", name: "Wallet Partial", role: "manual" },
 ];
@@ -90,8 +94,16 @@ const PARTIAL_TRACKS = ["partial", "deleverage"];
 /** Service tracks that have a strategy for every account; `rwa` has none */
 const LIQUIDATING_TRACKS = [...FULL_TRACKS, ...PARTIAL_TRACKS];
 
-const PARTIAL_LIQUIDATOR: Address =
-  "0x70e289622Cb207Bdc26FA39a2B391D7B8B2f236C";
+const LIQUIDATORS: Record<string, Address> = {
+  full: "0x185E17894F5716753F857129C98E2BCCEd7e36FD",
+  loss_policy: "0x185E17894F5716753F857129C98E2BCCEd7e36FD",
+  partial: "0x70e289622Cb207Bdc26FA39a2B391D7B8B2f236C",
+  deleverage: "0x7A884C3fd9d5a287800B14D7e5967104e92144c7",
+};
+/** Dollar values of the collaterals `failed-row-shapes` adds to an account */
+const EXTRA_COLLATERALS_USD = [3_000n, 2_000n, 1_000n];
+/** USD amounts of the price oracle have 8 decimals */
+const USD = 10n ** 8n;
 const UNKNOWN_ACCOUNT: Address = "0x000000000000000000000000000000000000dEaD";
 
 const TULIPA: Address[] = [
@@ -105,7 +117,7 @@ const TIER_DELEVERAGE: Address[] = [
   "0xEFa1ccc5e4E4D5dc9DB37876E84DD814F93B947B",
   "0xE9b39aC4C962628641a8aAB9F6D093B44dbBf144",
 ];
-/** Tier #I, holds two collaterals, one of them without a reserve price feed */
+/** Tier #I, holds one collateral and dust of two tokens, one of them without a reserve price feed */
 const NO_RESERVE_FEED: Address = "0xec1FCF6FdB21c24065a23FEA57DD668Ca0f4bdd6";
 /** Tier #I, Wallet Partial cannot partially liquidate it */
 const NOT_PARTIALLY: Address = "0xf938085a9bdb19EdD0061a76d7F41fAEA27A4E4b";
@@ -492,25 +504,55 @@ function midasCheck(account: Address, error?: string): MarketCheckResult {
 }
 
 function missingPermissions(ctx: ScenarioContext): MissingPermissionsFinding {
+  return missingPermissionsOn(
+    "partial",
+    [TULIPA[0], ...MGLOBAL].map(a => creditAccount(ctx, a).creditManager),
+  );
+}
+
+function missingPermissionsOn(
+  trackId: string,
+  creditManagers: Address[],
+): MissingPermissionsFinding {
   return {
     type: "missing-permissions",
     severe: false,
-    trackId: "partial",
-    liquidator: PARTIAL_LIQUIDATOR,
-    creditManagers: [TULIPA[0], ...MGLOBAL].map(
-      a => creditAccount(ctx, a).creditManager,
-    ),
+    trackId,
+    liquidator: LIQUIDATORS[trackId],
+    creditManagers,
   };
 }
 
 function liquidationDiscount(ctx: ScenarioContext): LiquidationDiscountFinding {
+  return liquidationDiscountOn(creditAccount(ctx, SAVETH).creditManager);
+}
+
+function liquidationDiscountOn(
+  creditManager: Address,
+): LiquidationDiscountFinding {
   return {
     type: "liquidation-discount",
     severe: true,
-    creditManager: creditAccount(ctx, SAVETH).creditManager,
+    creditManager,
     liquidationDiscount: 9400,
     underlyingLT: 9500,
   };
+}
+
+/**
+ * Credit managers of the accounts with debt, each once
+ */
+function debtCreditManagers(ctx: ScenarioContext): Address[] {
+  return [...new Set(ctx.accounts.map(a => a.creditManager))];
+}
+
+function hasPrice(oracle: IPriceOracleContract, token: Address): boolean {
+  try {
+    oracle.convertFromUSD(token, USD);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function rawAccount(state: TypedSDKState, address: Address): CreditAccountData {
@@ -630,10 +672,11 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "failed-row-shapes",
     description:
-      "failed accounts with two collaterals, four collaterals, and one the SDK does not have",
+      "failed accounts with four collaterals, with one collateral and dust, and one the SDK does not have",
     patch: state => {
       const ca = rawAccount(state, TIER_SINGLE);
-      const market = marketOf(state, ca.creditManager);
+      const { priceOracle } =
+        loadFixtureSdk().marketRegister.findByCreditManager(ca.creditManager);
       const extra = suiteOf(state, ca.creditManager)
         .creditManager.collateralTokens.map((c, i) => ({
           ...c,
@@ -642,24 +685,26 @@ export const SCENARIOS: Scenario[] = [
         .filter(
           c =>
             c.liquidationThreshold > 0 &&
-            !ca.tokens.some(t => isAddressEqual(t.token, c.token)),
+            !ca.tokens.some(t => isAddressEqual(t.token, c.token)) &&
+            hasPrice(priceOracle, c.token),
         )
-        .slice(0, 3);
+        .slice(0, EXTRA_COLLATERALS_USD.length);
       ca.tokens = [
         ...ca.tokens,
-        ...extra.map((c, i) => {
-          const { decimals } = mustFind(market.tokens, t =>
-            isAddressEqual(t.addr, c.token),
-          );
-          return {
-            token: c.token,
-            mask: c.mask,
-            balance: 10n ** BigInt(decimals - 1) * BigInt(3 - i),
-            quota: 0n,
-            success: true,
-          };
-        }),
+        ...extra.map((c, i) => ({
+          token: c.token,
+          mask: c.mask,
+          balance: priceOracle.convertFromUSD(
+            c.token,
+            EXTRA_COLLATERALS_USD[i] * USD,
+          ),
+          quota: 0n,
+          success: true,
+        })),
       ];
+      for (const usd of EXTRA_COLLATERALS_USD) {
+        ca.totalValueUSD += usd * USD;
+      }
     },
     build: ctx => {
       const run = realRun(ctx);
@@ -780,7 +825,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "everything",
     description:
-      "every kind of problem at once, to see what the message budget keeps",
+      "every kind of problem at once: failed accounts fill the message, the other sections collapse to one line each",
     build: ctx => {
       const run = realRun(ctx);
       const all = addresses(ctx);
@@ -802,6 +847,26 @@ export const SCENARIOS: Scenario[] = [
           ),
         },
         executionFindings: [missingPermissions(ctx), liquidationDiscount(ctx)],
+      };
+    },
+  },
+  {
+    id: "section-overflow",
+    description:
+      "confirmed failures, two dead tracks and warnings about every credit manager: the warnings end with an overflow line, the unverified accounts collapse to one line",
+    build: ctx => {
+      const run = realRun(ctx);
+      dieAfter(run, "partial", 20, { anvil: exit(137), liquidator: exit(137) });
+      dieAfter(run, "deleverage", 20, { liquidator: exit(137) });
+      const creditManagers = debtCreditManagers(ctx);
+      return {
+        report: { ...run, whitelist: [] },
+        executionFindings: [
+          ...Object.keys(LIQUIDATORS).map(trackId =>
+            missingPermissionsOn(trackId, creditManagers),
+          ),
+          ...creditManagers.map(liquidationDiscountOn),
+        ],
       };
     },
   },

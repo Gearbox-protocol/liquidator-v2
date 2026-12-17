@@ -85,17 +85,64 @@ const FINDING: FailedAccountFinding = {
   ],
 };
 
+/**
+ * The line of the row with debt and total value
+ */
+function valueLine(details: AccountDetails): string {
+  return plain(formatAccountRow(FINDING, details, TRACKS)).split("\n")[2];
+}
+
 describe("formatAccountRow", () => {
-  it("links the abbreviated address and shows state, collaterals and failures", () => {
+  it("links the abbreviated address and shows state, value and failures", () => {
     expect(plain(formatAccountRow(FINDING, DETAILS, TRACKS))).toBe(
       [
         `[0x1234...5678](${URL}) · Chaos Labs Trade USDC Tier 1`,
-        "HF 1.03 · debt 1.2M USDC ($1.2M) · paused",
-        "310 wstETH ($1.1M), 52K USDC ($52K), +2 more",
+        "HF 1.03 · paused",
+        "Debt: $1.2M (1.2M USDC), Total Value: $1.16M (310 wstETH, 52K USDC + 2 more)",
         "TS Full: SafeTransferFailed in liquidateCreditAccount",
         "TS Partial: not attempted",
       ].join("\n"),
     );
+  });
+
+  it("leaves the health factor alone without an annotation", () => {
+    const row = plain(
+      formatAccountRow({ ...FINDING, annotation: undefined }, DETAILS, TRACKS),
+    );
+    expect(row.split("\n")[1]).toBe("HF 1.03");
+  });
+
+  it("lists two collaterals without a remainder", () => {
+    expect(
+      valueLine({ ...DETAILS, collaterals: DETAILS.collaterals.slice(0, 2) }),
+    ).toBe(
+      "Debt: $1.2M (1.2M USDC), Total Value: $1.16M (310 wstETH, 52K USDC)",
+    );
+  });
+
+  it("shows the total value alone without collaterals", () => {
+    expect(valueLine({ ...DETAILS, collaterals: [] })).toBe(
+      "Debt: $1.2M (1.2M USDC), Total Value: $1.16M",
+    );
+  });
+
+  it("shows a total value below a cent as $0", () => {
+    expect(
+      valueLine({ ...DETAILS, collaterals: [], totalValueUsd: 0.00000099 }),
+    ).toBe("Debt: $1.2M (1.2M USDC), Total Value: $0");
+  });
+
+  it("shows only the first two failures", () => {
+    const failures = ["full", "partial", "deleverage", "loss_policy"].map(
+      trackId => ({ trackId, reason: `${trackId} reverted` }),
+    );
+    const row = plain(
+      formatAccountRow({ ...FINDING, failures }, DETAILS, TRACKS),
+    );
+    expect(row.split("\n").slice(3)).toEqual([
+      "TS Full: full reverted",
+      "TS Partial: partial reverted",
+    ]);
   });
 
   it("names the credit manager alone when the curator has no name", () => {
@@ -107,21 +154,14 @@ describe("formatAccountRow", () => {
     );
   });
 
-  it("shows an amount without a price without a dollar value", () => {
-    const row = plain(
-      formatAccountRow(
-        { ...FINDING, annotation: undefined },
-        {
-          ...DETAILS,
-          collaterals: [amount("wstETH", 18, 310, null)],
-        },
-        TRACKS,
-      ),
-    );
-    expect(row.split("\n").slice(1, 3)).toEqual([
-      "HF 1.03 · debt 1.2M USDC ($1.2M)",
-      "310 wstETH",
-    ]);
+  it("shows debt without a price as the token amount alone", () => {
+    expect(
+      valueLine({
+        ...DETAILS,
+        debt: amount("USDC", 6, 1_200_000, null),
+        collaterals: [amount("wstETH", 18, 310, null)],
+      }),
+    ).toBe("Debt: 1.2M USDC, Total Value: $1.16M (310 wstETH)");
   });
 
   it("caps a failure reason at 80 characters", () => {

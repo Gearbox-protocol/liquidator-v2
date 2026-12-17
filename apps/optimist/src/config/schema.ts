@@ -119,7 +119,9 @@ export const Config = z
      */
     displayEmpty: z.boolean().default(true),
     /**
-     * Mapping of id (e.g. ts_partial) to config
+     * Mapping of id (e.g. ts_partial) to config.
+     * The order of the list is the priority of the tracks: report tracks, per-manager stats
+     * and the failures under an account follow it, and a message shows the first two failures
      */
     liquidators: z
       .array(LiquidatorConfig)

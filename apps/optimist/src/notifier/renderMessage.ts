@@ -14,9 +14,14 @@ import {
   bullet,
   type MessageRows,
 } from "./buildMessageRows";
-import { accountsWord, formatTokenAmount, formatUsd } from "./formatFinding";
+import {
+  countNoun,
+  formatTokenAmount,
+  formatUsd,
+  formatValue,
+} from "./formatFinding";
 import { generateStats } from "./generateStats";
-import { MessageBudget } from "./MessageBudget";
+import { accountsSection, linesSection, MessageBudget } from "./MessageBudget";
 import type { INotification } from "./types";
 
 /**
@@ -59,10 +64,12 @@ export function renderMessage(
   );
   const budget = new MessageBudget(header, footer, totals);
 
-  const failed = budget.accounts(rows.failed);
-  const runHealth = budget.lines(rows.runHealth);
-  const other = budget.lines(rows.other, "Other warnings:");
-  const unverified = budget.accounts(rows.unverified, "Not verified:");
+  const [failed, runHealth, other, unverified] = budget.fit([
+    accountsSection(rows.failed),
+    linesSection(rows.runHealth, "run problem", "Run problems:"),
+    linesSection(rows.other, "warning", "Other warnings:"),
+    accountsSection(rows.unverified, "Not verified:"),
+  ]);
 
   return {
     severe: rows.severe,
@@ -86,7 +93,7 @@ function renderSuccess(
   });
   const budget = new MessageBudget(header, footer);
   const stats = generateStats(sdk, filterReportByRole(report, role));
-  return budget.join(budget.lines(stats.map(bullet)));
+  return budget.join(...budget.fit([linesSection(stats.map(bullet), "line")]));
 }
 
 /**
@@ -126,7 +133,7 @@ function messageTitle({
 }
 
 /**
- * `debt $4.21M (3.1M USDC, 420 WETH) · collateral $4.6M` over the accounts the SDK has.
+ * `Debt: $4.21M (3.1M USDC, 420 WETH), Total Value: $4.6M` over the accounts the SDK has.
  * Debt per underlying token is listed largest first
  */
 function formatTotals(rows: AccountRow[]): Markdown | undefined {
@@ -153,12 +160,12 @@ function formatTotals(rows: AccountRow[]): Markdown | undefined {
   }
   const perToken = [...debtByToken.values()]
     .sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))
-    .map(a => formatTokenAmount({ ...a, valueUsd: null }));
-  return md`debt ${formatUsd(debtUsd)} (${perToken.join(", ")}) · collateral ${formatUsd(collateralUsd)}`;
+    .map(formatTokenAmount);
+  return md`Debt: ${formatValue(debtUsd, perToken.join(", "))}, Total Value: ${formatUsd(collateralUsd)}`;
 }
 
 function accountsCount(n: number): string {
-  return `${n} ${accountsWord(n)}`;
+  return countNoun(n, "account");
 }
 
 function generateHeader(
@@ -188,12 +195,12 @@ function generateFooter(
   const { executionId } = config;
   const search = role === "manual" ? "?role=manual" : "";
   const link = `https://anvil.gearbox.foundation/optimist/${executionId}${search}`;
-  return md`\n ${md.join(
+  return md.join(
     [
       md`block: ${md.inlineCode(blockNumber)}`,
       md`execution id: ${md.inlineCode(executionId)}`,
       md.link("[report]", link),
     ],
     ", ",
-  )}`;
+  );
 }

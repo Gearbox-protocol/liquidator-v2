@@ -20,6 +20,8 @@ import { type AccountDetails, getAccountDetails } from "./getAccountDetails";
 
 const MAX_REASON_LENGTH = 80;
 const MAX_COLLATERALS = 2;
+/** Failures are in the order of tracks in the config, which is their priority */
+const MAX_FAILURES = 2;
 
 const compact = new Intl.NumberFormat("en-US", {
   notation: "compact",
@@ -65,7 +67,8 @@ function formatAccountFinding(
 }
 
 /**
- * Account row of a message. Only formats: everything it shows is in its arguments
+ * Account row of a message. Only formats: everything it shows is in its arguments.
+ * Shows the first `MAX_FAILURES` failures, the report has all of them
  * @param details undefined for an account the SDK does not have
  */
 export function formatAccountRow(
@@ -73,29 +76,40 @@ export function formatAccountRow(
   details: AccountDetails | undefined,
   tracks: TrackReport[],
 ): Markdown {
-  const failures = finding.failures.map(f => formatTrackFailure(f, tracks));
+  const failures = finding.failures
+    .slice(0, MAX_FAILURES)
+    .map(f => formatTrackFailure(f, tracks));
   if (!details) {
     return md.join([md.inlineCode(finding.account), ...failures], "\n");
   }
-  const { positionUrl, curatorName, creditManagerName } = details;
+  const { positionUrl, curatorName, creditManagerName, debt } = details;
   const title = md`${md.link(shortAddress(finding.account), positionUrl)} · ${[curatorName, creditManagerName].filter(Boolean).join(" ")}`;
   const hf = Number(formatUnits(details.healthFactor, 18)).toFixed(2);
-  const state = [`HF ${hf}`, `debt ${formatTokenAmount(details.debt)}`];
+  const state = [`HF ${hf}`];
   if (finding.annotation) {
     state.push(finding.annotation);
   }
-  const lines: Markdown[] = [title, md`${state.join(" · ")}`];
-  if (details.collaterals.length > 0) {
-    const shown = details.collaterals
-      .slice(0, MAX_COLLATERALS)
-      .map(formatTokenAmount);
-    const more = details.collaterals.length - shown.length;
-    if (more > 0) {
-      shown.push(`+${more} more`);
-    }
-    lines.push(md`${shown.join(", ")}`);
-  }
+  const debtText = formatValue(debt.valueUsd, formatTokenAmount(debt));
+  const totalText = formatValue(
+    details.totalValueUsd,
+    formatCollaterals(details.collaterals),
+  );
+  const lines: Markdown[] = [
+    title,
+    md`${state.join(" · ")}`,
+    md`Debt: ${debtText}, Total Value: ${totalText}`,
+  ];
   return md.join([...lines, ...failures], "\n");
+}
+
+/**
+ * `310 wstETH, 52K USDC + 2 more`, the largest collaterals first. Empty when there are none
+ */
+function formatCollaterals(collaterals: TokenAmount[]): string {
+  const shown = collaterals.slice(0, MAX_COLLATERALS).map(formatTokenAmount);
+  const more = collaterals.length - shown.length;
+  const list = shown.join(", ");
+  return more > 0 ? `${list} + ${more} more` : list;
 }
 
 function formatTrackFailedFinding(
@@ -146,25 +160,42 @@ function formatTrackFailure(
 }
 
 /**
- * `1.2M USDC ($1.2M)`, or `1.2M USDC` when the token has no price
+ * `1.2M USDC`, without the dollar value
  */
 export function formatTokenAmount(amount: TokenAmount): string {
   const value = Number(formatUnits(amount.value, amount.token.decimals));
-  const result = `${compact.format(value)} ${amount.token.symbol}`;
-  return amount.valueUsd === null
-    ? result
-    : `${result} (${formatUsd(amount.valueUsd)})`;
+  return `${compact.format(value)} ${amount.token.symbol}`;
 }
 
 /**
- * `$1.2M`
+ * `$1.2M (1.2M USDC)`: the dollar value, then what it is made of in brackets.
+ * Either part alone when the other is missing
+ * @param valueUsd null when there is no price
+ * @param breakdown token amounts, may be empty
  */
-export function formatUsd(value: number): string {
-  return `$${compact.format(value)}`;
+export function formatValue(
+  valueUsd: number | null,
+  breakdown: string,
+): string {
+  if (valueUsd === null) {
+    return breakdown;
+  }
+  const usd = formatUsd(valueUsd);
+  return breakdown ? `${usd} (${breakdown})` : usd;
 }
 
-export function accountsWord(n: number): string {
-  return n === 1 ? "account" : "accounts";
+/**
+ * `$1.2M`. Less than a cent is `$0`
+ */
+export function formatUsd(value: number): string {
+  return Math.abs(value) < 0.01 ? "$0" : `$${compact.format(value)}`;
+}
+
+/**
+ * `1 account`, `3 accounts`
+ */
+export function countNoun(n: number, noun: string): string {
+  return `${n} ${n === 1 ? noun : `${noun}s`}`;
 }
 
 /**

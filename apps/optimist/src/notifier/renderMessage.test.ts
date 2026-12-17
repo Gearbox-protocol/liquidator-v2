@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
   debtAccounts,
   executionReport,
+  mustFind,
   optimisticResult,
   stateAccounts,
   trackReport,
@@ -78,8 +79,8 @@ interface Rendered {
   severe: boolean;
   /** MarkdownV2 source, as sent to Telegram */
   source: string;
-  /** Source with the escapes removed, split on blank lines */
-  sections: string[];
+  /** Source with the escapes removed, split on blank lines: title, totals, each account, each section, footer */
+  blocks: string[];
 }
 
 function render(roleFindings: RoleFindings, report = REPORT): Rendered {
@@ -91,8 +92,18 @@ function render(roleFindings: RoleFindings, report = REPORT): Rendered {
   );
   const source = md.build(message);
   expect(source.length).toBeLessThanOrEqual(4000);
-  const sections = source.replace(/\\(.)/g, "$1").split("\n\n");
-  return { severe, source, sections };
+  expect(source).not.toContain("\n\n\n");
+  const blocks = source.replace(/\\(.)/g, "$1").split("\n\n");
+  expect(blocks.at(-1)).toMatch(/^block: /);
+  return { severe, source, blocks };
+}
+
+function block(blocks: string[], prefix: string): string {
+  return mustFind(blocks, b => b.startsWith(prefix));
+}
+
+function accountBlocks(blocks: string[]): string[] {
+  return blocks.filter(b => b.startsWith("• ["));
 }
 
 /**
@@ -116,15 +127,16 @@ function debtUsd(ca: CreditAccountData): number {
 
 describe("renderMessage", () => {
   it("sends the success message with per-manager stats", () => {
-    const { severe, sections } = render({ role: "service", findings: [] });
+    const { severe, blocks } = render({ role: "service", findings: [] });
     expect(severe).toBe(false);
-    expect(sections[0]).toBe(
+    expect(blocks[0]).toBe(
       "✅ [MAINNET] optimistic execution finished successfully",
     );
-    expect(sections[1]).toMatch(
+    expect(blocks[1]).toMatch(
       /^• \*.+\* - \*TS Full\*: \d+\/\d+, \*TS Partial\*: \d+\/\d+\n/,
     );
-    expect(sections[1].split("\n").at(-1)).toMatch(/: 0 accounts$/);
+    expect(blocks[1].split("\n").at(-1)).toMatch(/: 0 accounts$/);
+    expect(blocks).toHaveLength(3);
   });
 
   it("counts reported results even when the SDK lacks the manager", () => {
@@ -133,83 +145,99 @@ describe("renderMessage", () => {
       tracks: TRACKS,
       results: [{ ...optimisticResult(ACCOUNTS[0], "full"), creditManager }],
     });
-    const { sections } = render({ role: "service", findings: [] }, report);
-    expect(sections[1]).toContain(`*${creditManager}* - *TS Full*: 1/1`);
+    const { blocks } = render({ role: "service", findings: [] }, report);
+    expect(blocks[1]).toContain(`*${creditManager}* - *TS Full*: 1/1`);
   });
 
   it("names confirmed failures in the title and leaves out the stats", () => {
     const cas = ACCOUNTS.slice(0, 3);
-    const { severe, source, sections } = render({
+    const { severe, source, blocks } = render({
       role: "service",
       findings: cas.map(ca => failed(ca)),
     });
     expect(severe).toBe(true);
-    expect(sections[0]).toBe("❌ [MAINNET] 3 accounts cannot be liquidated");
-    expect(sections[1]).toMatch(/^debt \$.+ · collateral \$.+$/);
+    expect(blocks[0]).toBe("❌ [MAINNET] 3 accounts cannot be liquidated");
+    expect(blocks[1]).toMatch(/^Debt: \$.+ \(.+\), Total Value: \$.+$/);
     expect(listedAccounts(source, cas)).toHaveLength(3);
-    expect(sections[2]).toMatch(/^• /);
     expect(source).not.toContain("TS Full*: ");
+  });
+
+  it("separates account entries with blank lines", () => {
+    const cas = ACCOUNTS.slice(0, 3);
+    const { blocks } = render({
+      role: "service",
+      findings: cas.map(ca => failed(ca)),
+    });
+    const accounts = blocks.slice(2, -1);
+    expect(accounts).toHaveLength(3);
+    for (const [i, entry] of accounts.entries()) {
+      expect(entry).toMatch(/^• \[/);
+      expect(listedAccounts(entry, cas)).toHaveLength(1);
+      expect(entry.split("\n")[2]).toMatch(/^ {2}Debt: /);
+      expect(i).toBeLessThan(3);
+    }
   });
 
   it("reports an inconclusive run", () => {
     const cas = ACCOUNTS.slice(0, 2);
-    const { severe, sections } = render({
+    const { severe, blocks } = render({
       role: "service",
       findings: [TRACK_FAILED, ...cas.map(unverified)],
     });
     expect(severe).toBe(true);
-    expect(sections[0]).toBe(
+    expect(blocks[0]).toBe(
       "❓ [MAINNET] run inconclusive: 2 accounts not verified",
     );
-    expect(sections[1]).toMatch(/^debt /);
-    expect(sections[2]).toBe(
-      "• TS Partial: anvil exited with code 137, 36 of 120 accounts attempted",
+    expect(blocks[1]).toMatch(/^Debt: /);
+    expect(blocks[2]).toBe(
+      "Run problems:\n• TS Partial: anvil exited with code 137, 36 of 120 accounts attempted",
     );
-    expect(sections[3]).toMatch(/^Not verified:\n• /);
+    expect(blocks[3]).toBe("Not verified:");
+    expect(accountBlocks(blocks)).toHaveLength(2);
   });
 
-  it("shows confirmed failures, run health and unverified accounts in that order", () => {
+  it("shows confirmed failures, run problems and unverified accounts in that order", () => {
     const [confirmed, ...rest] = ACCOUNTS.slice(0, 3);
-    const { sections } = render({
+    const { blocks } = render({
       role: "service",
       findings: [...rest.map(unverified), TRACK_FAILED, failed(confirmed)],
     });
-    expect(sections[0]).toBe("❌ [MAINNET] 1 account cannot be liquidated");
+    expect(blocks[0]).toBe("❌ [MAINNET] 1 account cannot be liquidated");
     // totals cover the confirmed failures only
     const details = getAccountDetails(SDK, confirmed.creditAccount);
     if (!details) {
       throw new Error("fixture SDK lacks a fixture account");
     }
     const { debt, totalValueUsd } = details;
-    expect(sections[1]).toBe(
-      `debt ${formatUsd(debt.valueUsd ?? 0)} (${formatTokenAmount({ ...debt, valueUsd: null })}) · collateral ${formatUsd(totalValueUsd)}`,
+    expect(blocks[1]).toBe(
+      `Debt: ${formatUsd(debt.valueUsd ?? 0)} (${formatTokenAmount(debt)}), Total Value: ${formatUsd(totalValueUsd)}`,
     );
-    expect(sections[2]).toContain(confirmed.creditAccount);
-    expect(sections[3]).toMatch(/^• TS Partial: anvil exited/);
-    expect(sections[4]).toMatch(/^Not verified:\n• /);
-    for (const ca of rest) {
-      expect(sections[4]).toContain(ca.creditAccount);
+    expect(blocks[2]).toContain(confirmed.creditAccount);
+    expect(blocks[3]).toMatch(/^Run problems:\n• TS Partial: anvil exited/);
+    expect(blocks[4]).toBe("Not verified:");
+    for (const [i, ca] of rest.entries()) {
+      expect(blocks[5 + i]).toContain(ca.creditAccount);
     }
   });
 
   it("puts other warnings under their own heading", () => {
-    const { severe, sections } = render({
+    const { severe, blocks } = render({
       role: "service",
       findings: [WARNING],
     });
     expect(severe).toBe(false);
-    expect(sections[0]).toBe(
+    expect(blocks[0]).toBe(
       "⚠️ [MAINNET] optimistic execution finished with some warnings",
     );
-    expect(sections[1]).toMatch(
+    expect(blocks[1]).toMatch(
       /^Other warnings:\n⚠️ Liquidator \*0x185E.+\* of TS Full has no emergency permissions on /,
     );
-    expect(sections).toHaveLength(3);
+    expect(blocks).toHaveLength(3);
   });
 
   it("fits warnings before unverified accounts but displays them last", () => {
     const warnings = Array<Finding>(10).fill(WARNING);
-    const { sections } = render({
+    const { blocks } = render({
       role: "service",
       findings: [
         ...stateAccounts(STATE).slice(0, 50).map(unverified),
@@ -217,20 +245,33 @@ describe("renderMessage", () => {
         TRACK_FAILED,
       ],
     });
-    expect(sections[2]).toMatch(/^• TS Partial:/);
-    expect(sections[3]).toMatch(/^Not verified:\n• /);
-    expect(sections[3]).toContain("more accounts");
-    expect(sections[4]).toMatch(/^Other warnings:/);
-    expect(sections[4].match(/⚠️ Liquidator/g)).toHaveLength(warnings.length);
+    expect(blocks[2]).toMatch(/^Run problems:\n• TS Partial:/);
+    expect(blocks[3]).toBe("Not verified:");
+    expect(accountBlocks(blocks).length).toBeGreaterThan(0);
+    expect(blocks.at(-3)).toMatch(
+      /^\.\.\. and \d+ more accounts \(\$.+ debt\)$/,
+    );
+    expect(blocks.at(-2)).toMatch(/^Other warnings:/);
+    expect(blocks.at(-2)?.match(/⚠️ Liquidator/g)).toHaveLength(warnings.length);
+  });
+
+  it("names the rows an overflow line stands for", () => {
+    const { blocks } = render({
+      role: "service",
+      findings: Array<Finding>(100).fill(TRACK_FAILED),
+    });
+    const runProblems = block(blocks, "Run problems:").split("\n");
+    expect(runProblems.length).toBeGreaterThan(2);
+    expect(runProblems.at(-1)).toMatch(/^\.\.\. and \d+ more run problems$/);
   });
 
   it("tags the manual role and marks its failures as warnings", () => {
-    const { severe, sections } = render({
+    const { severe, blocks } = render({
       role: "manual",
       findings: [failed(ACCOUNTS[0], false)],
     });
     expect(severe).toBe(false);
-    expect(sections[0]).toBe(
+    expect(blocks[0]).toBe(
       "⚠️ [MAINNET][manual] 1 account cannot be liquidated",
     );
   });
@@ -243,7 +284,7 @@ describe("renderMessage", () => {
     ].slice(0, 50);
     const byDebt = [...cas].sort((a, b) => debtUsd(b) - debtUsd(a));
 
-    it("keeps the same failed rows when every other section competes for space", () => {
+    it("collapses every other section to one line instead of dropping it", () => {
       const failures = cas.map(ca => failed(ca));
       const onlyFailures = render({ role: "service", findings: failures });
       const mixed = render({
@@ -255,17 +296,30 @@ describe("renderMessage", () => {
           ...failures,
         ],
       });
-      expect(mixed.sections[2]).toBe(onlyFailures.sections[2]);
-      expect(mixed.sections.at(-1)).toContain("execution id:");
+      expect(mixed.blocks.slice(-4, -1)).toEqual([
+        // a row fits when the failed accounts leave enough space after their last row
+        expect.stringMatching(
+          /^Run problems:( 50, see report|\n[\s\S]+\n\.\.\. and \d+ more run problems)$/,
+        ),
+        expect.stringMatching(
+          /^Not verified: 10 accounts \(\$.+ debt\), see report$/,
+        ),
+        "Other warnings: 50, see report",
+      ]);
+      // the collapsed lines take space from the failed accounts, at most one row of it
+      const all = listedAccounts(onlyFailures.source, cas);
+      const kept = listedAccounts(mixed.source, cas);
+      expect(kept).toEqual(all.slice(0, kept.length));
+      expect(kept.length).toBeGreaterThanOrEqual(all.length - 1);
     });
 
     it("lists the largest debts first and ends with the overflow line", () => {
       expect(cas).toHaveLength(50);
-      const { source, sections } = render({
+      const { source, blocks } = render({
         role: "service",
         findings: cas.map(ca => failed(ca)),
       });
-      expect(sections[0]).toBe("❌ [MAINNET] 50 accounts cannot be liquidated");
+      expect(blocks[0]).toBe("❌ [MAINNET] 50 accounts cannot be liquidated");
       const listed = listedAccounts(source, cas);
       expect(listed.length).toBeGreaterThan(0);
       expect(listed.length).toBeLessThan(50);
@@ -273,13 +327,13 @@ describe("renderMessage", () => {
 
       const dropped = byDebt.slice(listed.length);
       const droppedDebt = dropped.reduce((sum, ca) => sum + debtUsd(ca), 0);
-      expect(sections[2].split("\n").at(-1)).toBe(
+      expect(blocks.at(-2)).toBe(
         `... and ${dropped.length} more accounts (${formatUsd(droppedDebt)} debt)`,
       );
     });
 
     it("totals every failed account, listed or not", () => {
-      const { sections } = render({
+      const { blocks } = render({
         role: "service",
         findings: cas.map(ca => failed(ca)),
       });
@@ -289,12 +343,12 @@ describe("renderMessage", () => {
         (s, d) => s + (d?.totalValueUsd ?? 0),
         0,
       );
-      expect(sections[1].startsWith(`debt ${formatUsd(debt)} (`)).toBe(true);
+      expect(blocks[1].startsWith(`Debt: ${formatUsd(debt)} (`)).toBe(true);
       expect(
-        sections[1].endsWith(`) · collateral ${formatUsd(collateral)}`),
+        blocks[1].endsWith(`), Total Value: ${formatUsd(collateral)}`),
       ).toBe(true);
       for (const d of details) {
-        expect(sections[1]).toContain(` ${d?.debt.token.symbol}`);
+        expect(blocks[1]).toContain(` ${d?.debt.token.symbol}`);
       }
     });
   });

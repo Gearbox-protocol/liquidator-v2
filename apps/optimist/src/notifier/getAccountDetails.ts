@@ -1,4 +1,5 @@
 import type { TokenAmount } from "@gearbox-protocol/sdk/model";
+import { isDust } from "@gearbox-protocol/sdk/onchain";
 import { type Address, formatUnits, isAddressEqual } from "viem";
 
 import type { TypedSDK } from "../types";
@@ -19,7 +20,10 @@ export interface AccountDetails {
   healthFactor: bigint;
   /** Principal, accrued interest and fees, in the underlying token */
   debt: TokenAmount;
-  /** Non-dust balances, largest USD value first; tokens without a price last */
+  /**
+   * Balances that are not dust by the SDK's `isDust`, largest USD value first.
+   * Tokens without a price are never dust and come last
+   */
   collaterals: TokenAmount[];
   /** Total value of the account in dollars, as a float like `TokenAmount.valueUsd` */
   totalValueUsd: number;
@@ -42,7 +46,10 @@ export function getAccountDetails(
   const suite = sdk.marketRegister.findCreditManager(ca.creditManager);
   const { toTokenAmount } = market.priceOracle;
   const collaterals = ca.tokens
-    .filter(t => t.balance > 1n)
+    .filter(
+      ({ token, balance }) =>
+        !isDust({ sdk, token, balance, creditManager: ca.creditManager }),
+    )
     .map(t => toTokenAmount(t.token, t.balance))
     .sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0));
   return {

@@ -86,6 +86,9 @@ export const LiquidatorConfig = z
      * - a part of output file name
      * - a part of cast trace file names
      * - loki label
+     *
+     * An id made only of digits moves its track to the front of `liquidators`,
+     * because the config keys tracks by id, so it loses its place in the track priority
      */
     id: z
       .string()

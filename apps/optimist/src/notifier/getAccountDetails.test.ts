@@ -1,4 +1,4 @@
-import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
+import { type CreditAccountData, isDust } from "@gearbox-protocol/sdk/onchain";
 import { type Address, isAddressEqual } from "viem";
 import { describe, expect, it } from "vitest";
 
@@ -7,14 +7,19 @@ import { loadFixtureSdk, loadFixtureState } from "../test-utils/sdkFixture";
 import { type AccountDetails, getAccountDetails } from "./getAccountDetails";
 import { getPositionUrl } from "./getPositionUrl";
 
+const SDK = loadFixtureSdk();
+const ACCOUNTS = stateAccounts(loadFixtureState());
+
+function dust(account: CreditAccountData): CreditAccountData["tokens"] {
+  return account.tokens.filter(({ token, balance }) =>
+    isDust({ sdk: SDK, token, balance, creditManager: account.creditManager }),
+  );
+}
+
 /**
  * An account that holds at least two non-dust tokens, so that the order matters
  */
-const ACCOUNT = mustFind(
-  stateAccounts(loadFixtureState()),
-  a => a.tokens.filter(t => t.balance > 1n).length >= 2,
-);
-const SDK = loadFixtureSdk();
+const ACCOUNT = mustFind(ACCOUNTS, a => a.tokens.length - dust(a).length >= 2);
 
 function mustGetDetails(
   sdk = SDK,
@@ -59,10 +64,20 @@ describe("getAccountDetails", () => {
   it("sorts collaterals by dollar value, largest first", () => {
     const { collaterals } = mustGetDetails();
     expect(collaterals).toHaveLength(
-      ACCOUNT.tokens.filter(t => t.balance > 1n).length,
+      ACCOUNT.tokens.length - dust(ACCOUNT).length,
     );
     const values = collaterals.map(c => c.valueUsd ?? 0);
     expect(values).toEqual([...values].sort((a, b) => b - a));
+  });
+
+  it("leaves out a balance worth less than $10", () => {
+    const account = mustFind(ACCOUNTS, a => dust(a).some(t => t.balance > 1n));
+    const small = mustFind(dust(account), t => t.balance > 1n);
+    const { collaterals } = mustGetDetails(SDK, account);
+    expect(
+      collaterals.some(c => isAddressEqual(c.token.address, small.token)),
+    ).toBe(false);
+    expect(collaterals.every(c => (c.valueUsd ?? Infinity) >= 10)).toBe(true);
   });
 
   it("puts a token without a price last", () => {
