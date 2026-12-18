@@ -1,18 +1,16 @@
-import type {
-  IDedupableNotification,
-  INotification,
-} from "@gearbox-protocol/cli-utils";
+import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
   chains,
   etherscanUrl,
   formatBN,
   type NetworkType,
 } from "@gearbox-protocol/sdk/onchain";
-import { md } from "@vlad-yakovlev/telegram-md";
+import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
 import type { Address } from "viem";
 import { formatGwei } from "viem";
 
-export class LowBalanceNotification implements INotification {
+export class LowBalanceNotification implements IDedupableNotification {
+  public readonly dedupeKey = "low-balance";
   readonly #wallet: Address;
   readonly #balance: string;
   readonly #minBalance: string;
@@ -36,17 +34,11 @@ export class LowBalanceNotification implements INotification {
     this.#budget = `${minBalanceGas} gas at ${formatGwei(gasPrice)} gwei`;
   }
 
-  public messageFor(
-    recipient?: Address,
-  ): string | IDedupableNotification | undefined {
-    if (recipient) {
-      return undefined;
-    }
+  public get plain(): string {
+    return `[${this.#network}] balance of liquidator ${this.#wallet} is ${this.#balance}, below required minimum of ${this.#minBalance} (budget ${this.#budget})`;
+  }
 
-    return {
-      plain: `[${this.#network}] balance of liquidator ${this.#wallet} is ${this.#balance}, below required minimum of ${this.#minBalance} (budget ${this.#budget})`,
-      md: md`[${this.#network}] balance of liquidator ${md.link(this.#wallet, etherscanUrl({ address: this.#wallet }, this.#network))} is ${md.bold(this.#balance)}, below required minimum of ${md.bold(this.#minBalance)} (budget ${md.bold(this.#budget)})`,
-      dedupeKey: "low-balance",
-    };
+  public get md(): Markdown {
+    return md`[${this.#network}] balance of liquidator ${md.link(this.#wallet, etherscanUrl({ address: this.#wallet }, this.#network))} is ${md.bold(this.#balance)}, below required minimum of ${md.bold(this.#minBalance)} (budget ${md.bold(this.#budget)})`;
   }
 }

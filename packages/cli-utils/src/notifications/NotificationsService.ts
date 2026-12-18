@@ -1,15 +1,8 @@
-import {
-  ADDRESS_0X0,
-  AddressMap,
-  type ILogger,
-} from "@gearbox-protocol/sdk/onchain";
-import type { Address } from "viem";
+import type { ILogger } from "@gearbox-protocol/sdk/onchain";
 import { createNotifier } from "./createNotifier.js";
 import SignlNotifier, { type SignlServiceOptions } from "./SignlNotifier.js";
 import type { NotificationConfig } from "./schema.js";
 import type {
-  IDedupableNotification,
-  INotification,
   INotificationService,
   INotifier,
   NotificationLike,
@@ -17,22 +10,21 @@ import type {
 } from "./types.js";
 
 export interface NotificationsServiceOptions {
-  notifications: Array<NotificationConfig & { recipient?: Address }>;
+  notifications: NotificationConfig[];
   signl?: SignlServiceOptions;
 }
 
 export class NotificationsService implements INotificationService {
   readonly #logger?: ILogger;
-  readonly #notifiers = new AddressMap<INotifier>();
+  readonly #notifiers: INotifier[] = [];
   readonly #signlNotifier?: SignlNotifier;
 
   constructor(options: NotificationsServiceOptions, logger?: ILogger) {
     this.#logger = logger;
     for (const n of options.notifications) {
-      const recipient = n.recipient ?? ADDRESS_0X0;
       const notifier = createNotifier(n, logger);
       if (notifier) {
-        this.#notifiers.upsert(recipient, notifier);
+        this.#notifiers.push(notifier);
       }
     }
 
@@ -40,16 +32,6 @@ export class NotificationsService implements INotificationService {
       this.#signlNotifier = new SignlNotifier(options.signl);
     } else {
       this.#logger?.warn("signl notifier not configured");
-    }
-  }
-
-  public registerRecipient(
-    address: Address,
-    options: NotificationConfig,
-  ): void {
-    const notifier = createNotifier(options, this.#logger);
-    if (notifier) {
-      this.#notifiers.upsert(address, notifier);
     }
   }
 
@@ -66,45 +48,14 @@ export class NotificationsService implements INotificationService {
   }
 
   #notify(msg: NotificationLike, severity: NotificationSeverity): void {
-    const message = this.#toNotification(msg);
-    for (const [addr, notifier] of this.#notifiers.entries()) {
-      const recipient = addr === ADDRESS_0X0 ? undefined : addr;
-      const recipientNotification = message.messageFor(recipient);
-      if (recipientNotification) {
-        const notification = this.#toDedupableNotification(
-          recipientNotification,
-        );
-        notifier.notify(notification, severity);
-        // log global notifications
-        if (addr === ADDRESS_0X0) {
-          if (severity === "alert") {
-            this.#logger?.warn(notification.plain);
-          } else {
-            this.#logger?.debug(notification.plain);
-          }
-        }
-      }
+    const notification = typeof msg === "string" ? { plain: msg } : msg;
+    for (const notifier of this.#notifiers) {
+      notifier.notify(notification, severity);
     }
-  }
-
-  #toNotification(message: NotificationLike): INotification {
-    // global notification without deduplication
-    if (typeof message === "string" || !("messageFor" in message)) {
-      return {
-        messageFor: (recipient?: Address) => (recipient ? undefined : message),
-      };
+    if (severity === "alert") {
+      this.#logger?.warn(notification.plain);
+    } else {
+      this.#logger?.debug(notification.plain);
     }
-    return message;
-  }
-
-  #toDedupableNotification(
-    msg: string | IDedupableNotification,
-  ): IDedupableNotification {
-    if (typeof msg === "string") {
-      return {
-        plain: msg,
-      };
-    }
-    return msg;
   }
 }

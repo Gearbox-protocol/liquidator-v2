@@ -1,13 +1,12 @@
 import {
   type CreditAccountData,
-  hexEq,
   type OnchainSDK,
   PERCENTAGE_FACTOR,
   SDKConstruct,
   WAD,
 } from "@gearbox-protocol/sdk/onchain";
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
-import type { Address, TransactionReceipt } from "viem";
+import type { TransactionReceipt } from "viem";
 
 export default abstract class AccountNotification extends SDKConstruct {
   protected readonly ca: CreditAccountData;
@@ -21,17 +20,6 @@ export default abstract class AccountNotification extends SDKConstruct {
     super(sdk);
     this.ca = ca;
     this.receipt = receipt;
-  }
-
-  protected forMarketConfigurator(mc?: Address): boolean {
-    if (!mc) {
-      return true;
-    }
-
-    const creditManager = this.sdk.marketRegister.findCreditManager(
-      this.ca.creditManager,
-    );
-    return hexEq(mc, creditManager.marketConfigurator.address);
   }
 
   protected get caPlain(): string {

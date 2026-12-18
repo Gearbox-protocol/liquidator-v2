@@ -1,15 +1,15 @@
-import type {
-  IDedupableNotification,
-  INotification,
-} from "@gearbox-protocol/cli-utils";
+import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import type { Config } from "@gearbox-protocol/liquidator-v2-config";
 import type { NetworkType } from "@gearbox-protocol/sdk/onchain";
-import { md } from "@vlad-yakovlev/telegram-md";
-import type { Address, BaseError } from "viem";
+import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
+import type { BaseError } from "viem";
 import { DI } from "../../di.js";
 import { censor } from "../../log/censor.js";
 
-export class ProviderRotationSuccessNotification implements INotification {
+export class ProviderRotationSuccessNotification
+  implements IDedupableNotification
+{
+  public readonly dedupeKey = "provider-rotation-success";
   readonly #oldT: string;
   readonly #newT: string;
   readonly #reason: string;
@@ -25,17 +25,11 @@ export class ProviderRotationSuccessNotification implements INotification {
       : "";
   }
 
-  public messageFor(
-    recipient?: Address,
-  ): string | IDedupableNotification | undefined {
-    if (recipient) {
-      return undefined;
-    }
+  public get plain(): string {
+    return `[${this.#network}] rotated rpc provider from ${this.#oldT} to ${this.#newT}${this.#reason}`;
+  }
 
-    return {
-      dedupeKey: "provider-rotation-success",
-      plain: `[${this.#network}] rotated rpc provider from ${this.#oldT} to ${this.#newT}${this.#reason}`,
-      md: md`[${this.#network}] rotated rpc provider from ${md.bold(this.#oldT)} to ${md.bold(this.#newT)}${this.#reason}`,
-    };
+  public get md(): Markdown {
+    return md`[${this.#network}] rotated rpc provider from ${md.bold(this.#oldT)} to ${md.bold(this.#newT)}${this.#reason}`;
   }
 }

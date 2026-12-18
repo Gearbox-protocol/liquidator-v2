@@ -378,7 +378,7 @@ export const CommonSchema = z.object({
   }),
 
   /**
-   * Notifications, global and per-curator
+   * Notification targets, each one receives every message
    */
   ...NotificationsConfig.shape,
 });

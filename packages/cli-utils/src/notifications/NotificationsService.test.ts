@@ -1,17 +1,11 @@
-import type { Address } from "viem";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NotificationsService } from "./NotificationsService.js";
-import type {
-  IDedupableNotification,
-  INotification,
-  NotificationSeverity,
-} from "./types.js";
+import type { IDedupableNotification, NotificationSeverity } from "./types.js";
 
 const telegramSpy = vi.fn();
 
-const GLOBAL_BOT_TOKEN = "global-token";
-const RECIPIENT_BOT_TOKEN = "recipient-token";
-const RECIPIENT: Address = "0x1234567890123456789012345678901234567890";
+const FIRST_BOT_TOKEN = "first-token";
+const SECOND_BOT_TOKEN = "second-token";
 const SIGNL_API_KEY = "test-signl-api-key-12345";
 const SIGNL_TEAM_ID = "test-team-id-67890";
 
@@ -44,16 +38,9 @@ beforeEach(() => {
     notifications: [
       {
         type: "telegram",
-        token: new CensoredString(GLOBAL_BOT_TOKEN),
+        token: new CensoredString(FIRST_BOT_TOKEN),
         alertsChannel: new CensoredString("alerts"),
         notificationsChannel: new CensoredString("notifications"),
-      },
-      {
-        recipient: RECIPIENT,
-        type: "telegram",
-        token: new CensoredString(RECIPIENT_BOT_TOKEN),
-        alertsChannel: new CensoredString("recipient-alerts"),
-        notificationsChannel: new CensoredString("recipient-notifications"),
       },
     ],
   });
@@ -63,20 +50,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("should call global notifier with string message", () => {
+it("should call notifier with string message", () => {
   const message = "Simple string alert";
 
   notificationsService.alert(message);
 
   expect(telegramSpy).toHaveBeenCalledTimes(1);
   expect(telegramSpy).toHaveBeenCalledWith(
-    GLOBAL_BOT_TOKEN,
+    FIRST_BOT_TOKEN,
     { plain: message },
     "alert",
   );
 });
 
-it("should call global notifier with IDedupableNotification", () => {
+it("should call notifier with IDedupableNotification", () => {
   const message: IDedupableNotification = {
     plain: "Dedupable alert",
     dedupeKey: "test-key",
@@ -85,130 +72,43 @@ it("should call global notifier with IDedupableNotification", () => {
   notificationsService.alert(message);
 
   expect(telegramSpy).toHaveBeenCalledTimes(1);
-  expect(telegramSpy).toHaveBeenCalledWith(GLOBAL_BOT_TOKEN, message, "alert");
+  expect(telegramSpy).toHaveBeenCalledWith(FIRST_BOT_TOKEN, message, "alert");
 });
 
-it("should call global notifier with global only INotification", () => {
-  const message: INotification = {
-    messageFor: (recipient?: Address) =>
-      recipient ? undefined : "Notification message",
+it("should send every message to all configured targets", () => {
+  const service = new NotificationsService({
+    notifications: [
+      {
+        type: "telegram",
+        token: new CensoredString(FIRST_BOT_TOKEN),
+        alertsChannel: new CensoredString("first-alerts"),
+      },
+      {
+        type: "telegram",
+        token: new CensoredString(SECOND_BOT_TOKEN),
+        alertsChannel: new CensoredString("second-alerts"),
+      },
+    ],
+  });
+  const message: IDedupableNotification = {
+    plain: "Info",
+    dedupeKey: "info-key",
   };
 
-  notificationsService.alert(message);
-
-  expect(telegramSpy).toHaveBeenCalledTimes(1);
-  expect(telegramSpy).toHaveBeenCalledWith(
-    GLOBAL_BOT_TOKEN,
-    { plain: "Notification message" },
-    "alert",
-  );
-});
-
-it("should call global notifier with INotification that returns IDedupableNotification", () => {
-  const dedupableMessage: IDedupableNotification = {
-    plain: "Dedupable from INotification",
-    dedupeKey: "notification-key",
-  };
-  const message: INotification = {
-    messageFor: (recipient?: Address) =>
-      recipient ? undefined : dedupableMessage,
-  };
-
-  notificationsService.alert(message);
-
-  expect(telegramSpy).toHaveBeenCalledTimes(1);
-  expect(telegramSpy).toHaveBeenCalledWith(
-    GLOBAL_BOT_TOKEN,
-    dedupableMessage,
-    "alert",
-  );
-});
-
-it("should call both notifiers with INotification that returns message for both", () => {
-  const message: INotification = {
-    messageFor: (recipient?: Address) => {
-      if (!recipient) {
-        return "Global alert";
-      }
-      if (recipient === RECIPIENT) {
-        return "Recipient alert";
-      }
-      return undefined;
-    },
-  };
-
-  notificationsService.alert(message);
+  service.notify(message);
 
   expect(telegramSpy).toHaveBeenCalledTimes(2);
   expect(telegramSpy).toHaveBeenNthCalledWith(
     1,
-    GLOBAL_BOT_TOKEN,
-    { plain: "Global alert" },
-    "alert",
+    FIRST_BOT_TOKEN,
+    message,
+    "notification",
   );
   expect(telegramSpy).toHaveBeenNthCalledWith(
     2,
-    RECIPIENT_BOT_TOKEN,
-    { plain: "Recipient alert" },
-    "alert",
-  );
-});
-
-it("should only call recipient notifier when INotification returns undefined for global", () => {
-  const message: INotification = {
-    messageFor: (recipient?: Address) => {
-      // Only return message for recipient
-      return recipient === RECIPIENT ? "Recipient only" : undefined;
-    },
-  };
-
-  notificationsService.alert(message);
-
-  // Only recipient notifier should be called
-  expect(telegramSpy).toHaveBeenCalledTimes(1);
-  expect(telegramSpy).toHaveBeenCalledWith(
-    RECIPIENT_BOT_TOKEN,
-    { plain: "Recipient only" },
-    "alert",
-  );
-});
-
-it("should call both notifiers with IDedupableNotification from INotification", () => {
-  const globalDedupable: IDedupableNotification = {
-    plain: "Global dedupable",
-    dedupeKey: "global-key",
-  };
-  const recipientDedupable: IDedupableNotification = {
-    plain: "Recipient dedupable",
-    dedupeKey: "recipient-key",
-  };
-
-  const message: INotification = {
-    messageFor: (recipient?: Address) => {
-      if (!recipient) {
-        return globalDedupable;
-      }
-      if (recipient === RECIPIENT) {
-        return recipientDedupable;
-      }
-      return undefined;
-    },
-  };
-
-  notificationsService.alert(message);
-
-  expect(telegramSpy).toHaveBeenCalledTimes(2);
-  expect(telegramSpy).toHaveBeenNthCalledWith(
-    1,
-    GLOBAL_BOT_TOKEN,
-    globalDedupable,
-    "alert",
-  );
-  expect(telegramSpy).toHaveBeenNthCalledWith(
-    2,
-    RECIPIENT_BOT_TOKEN,
-    recipientDedupable,
-    "alert",
+    SECOND_BOT_TOKEN,
+    message,
+    "notification",
   );
 });
 

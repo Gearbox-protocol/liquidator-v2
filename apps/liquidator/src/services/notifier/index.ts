@@ -1,5 +1,3 @@
-export * from "./BatchLiquidationErrorNotification.js";
-export * from "./BatchLiquidationFinishedNotification.js";
 export * from "./factory.js";
 export * from "./LiquidationErrorNotification.js";
 export * from "./LiquidationStartNotification.js";

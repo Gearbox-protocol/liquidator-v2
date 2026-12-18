@@ -1,8 +1,5 @@
 import crypto from "node:crypto";
-import type {
-  IDedupableNotification,
-  INotification,
-} from "@gearbox-protocol/cli-utils";
+import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
   AddressSet,
   type CreditAccountData,
@@ -16,13 +13,13 @@ const MAX_ACCS = 3;
 
 export class ZeroHFAccountsNotification
   extends SDKConstruct
-  implements INotification
+  implements IDedupableNotification
 {
+  public readonly dedupeKey: string;
   readonly #accountsCount: number;
   readonly #failedCount: number;
   readonly #badTokensStr: string;
   readonly #failedTokensStr: string;
-  readonly #dedupeKey: string;
   readonly #failedPools: string;
   readonly #blockNumber: bigint;
   readonly #accounts: Address[];
@@ -72,26 +69,13 @@ export class ZeroHFAccountsNotification
     this.#accounts = accounts.map(ca => ca.creditAccount);
     this.#failedTokensStr =
       failedTokens.size > 0 ? `, failed tokens: ${this.#failedTokensStr}` : "";
-    this.#dedupeKey = crypto
+    this.dedupeKey = crypto
       .createHash("sha256")
       .update(badTokens.asArray().sort().join("|"))
       .digest("hex");
   }
 
-  public messageFor(
-    recipient?: Address,
-  ): string | IDedupableNotification | undefined {
-    if (recipient) {
-      return undefined;
-    }
-    return {
-      dedupeKey: this.#dedupeKey,
-      plain: this.#plain,
-      md: this.#markdown,
-    };
-  }
-
-  get #plain(): string {
+  public get plain(): string {
     const accountsStr =
       this.#accounts.length <= MAX_ACCS
         ? this.#accounts.join(", ")
@@ -102,7 +86,7 @@ export class ZeroHFAccountsNotification
     return `[${this.networkType}][block ${this.#blockNumber}] found ${this.#failedCount} failed accounts (${this.#accounts} with HF=0): ${accountsStr} — pools: ${this.#failedPools}, bad tokens: ${this.#badTokensStr}${this.#failedTokensStr}`;
   }
 
-  get #markdown(): Markdown {
+  public get md(): Markdown {
     const accountsMd =
       this.#accounts.length <= MAX_ACCS
         ? md.join(
