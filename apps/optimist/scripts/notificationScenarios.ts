@@ -198,8 +198,9 @@ const WHITELIST: WhitelistEntry[] = [
 const PAUSED: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "Pausable: paused",
-  functionName: "liquidateCreditAccount",
+  reverts: [
+    { revert: "Pausable: paused", functionName: "liquidateCreditAccount" },
+  ],
 };
 const ZERO_OPTIMAL: OptimisticError = {
   code: "skipped",
@@ -210,8 +211,12 @@ const ZERO_OPTIMAL: OptimisticError = {
 const LIQUIDATED_MORE: OptimisticError = {
   code: "reverted",
   step: "preview",
-  revert: "LiquidatedMoreThanNeededException",
-  functionName: "previewPartialLiquidation",
+  reverts: [
+    {
+      revert: "LiquidatedMoreThanNeededException",
+      functionName: "previewPartialLiquidation",
+    },
+  ],
 };
 const NO_RESERVE: OptimisticError = {
   code: "skipped",
@@ -228,48 +233,60 @@ const NO_EDGE_MESSAGE =
 const NO_EDGE_PREVIEW: OptimisticError = {
   code: "reverted",
   step: "preview",
-  revert: NO_EDGE_MESSAGE,
+  reverts: [{ revert: NO_EDGE_MESSAGE }],
 };
 const NO_EDGE_PARTIAL: OptimisticError = {
   code: "reverted",
   step: "preview",
-  revert: NO_EDGE_MESSAGE,
-  functionName: "previewPartialLiquidation",
+  reverts: [
+    { revert: NO_EDGE_MESSAGE, functionName: "previewPartialLiquidation" },
+  ],
 };
 const INSUFFICIENT_REMAINING: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "InsufficientRemainingFundsException",
-  functionName: "liquidateCreditAccount",
+  reverts: [
+    {
+      revert: "InsufficientRemainingFundsException",
+      functionName: "liquidateCreditAccount",
+    },
+  ],
 };
 const SAFE_TRANSFER: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "SafeTransferFailed",
-  functionName: "liquidateCreditAccount",
+  reverts: [
+    { revert: "SafeTransferFailed", functionName: "liquidateCreditAccount" },
+  ],
 };
 const CUSTODIAN: OptimisticError = {
   code: "reverted",
   step: "preview",
-  revert: "Insufficient USDC in custodian to cover flash loan principal",
-  functionName: "previewPartialLiquidation",
+  reverts: [
+    {
+      revert: "Insufficient USDC in custodian to cover flash loan principal",
+      functionName: "previewPartialLiquidation",
+    },
+  ],
 };
 const MV_LIMIT: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "MV: exceed limit",
-  functionName: "liquidateCreditAccount",
+  reverts: [
+    { revert: "MV: exceed limit", functionName: "liquidateCreditAccount" },
+  ],
 };
 const MV_LIMIT_PARTIAL: OptimisticError = {
   code: "reverted",
   step: "preview",
-  revert: "MV: exceed limit",
-  functionName: "previewPartialLiquidation",
+  reverts: [
+    { revert: "MV: exceed limit", functionName: "previewPartialLiquidation" },
+  ],
 };
 const SELECTOR: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "0x8d5d5f3e",
+  reverts: [{ revert: "0x8d5d5f3e" }],
 };
 const TX_REVERTED: OptimisticError = {
   code: "tx-reverted",

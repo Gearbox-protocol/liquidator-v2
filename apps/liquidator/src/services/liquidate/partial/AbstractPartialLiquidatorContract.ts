@@ -20,7 +20,6 @@ import { requestOpeningData } from "@gearbox-protocol/sdk/offchain";
 import type {
   CreditAccountData,
   CreditSuite,
-  OnchainSDK,
   OptimalPartialLiquidation,
   PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
@@ -36,7 +35,6 @@ import type { Address } from "viem";
 import { decodeAbiParameters, erc20Abi, isAddressEqual, parseAbi } from "viem";
 import { DI } from "../../../di.js";
 import type { ILogger } from "../../../log/index.js";
-import type Client from "../../Client.js";
 import type {
   CreditAccountWhitelist,
   WhitelistItem,
@@ -76,12 +74,6 @@ export abstract class AbstractPartialLiquidatorContract
   >
   implements IPartialLiquidatorContract
 {
-  @DI.Inject(DI.SDK)
-  sdk!: OnchainSDK;
-
-  @DI.Inject(DI.Client)
-  client!: Client;
-
   @DI.Inject(DI.Deleverage)
   deleverage!: DeleverageService;
 

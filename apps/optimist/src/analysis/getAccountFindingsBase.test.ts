@@ -29,8 +29,9 @@ const SDK = loadFixtureSdk(state => {
 const REVERTED: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "SafeTransferFailed",
-  functionName: "liquidateCreditAccount",
+  reverts: [
+    { revert: "SafeTransferFailed", functionName: "liquidateCreditAccount" },
+  ],
 };
 
 function accountTracks(tracks: AccountTrackResult[]): AccountTracks {

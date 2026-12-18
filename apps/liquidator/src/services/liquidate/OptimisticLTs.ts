@@ -3,7 +3,10 @@ import type {
   LiqduiatorConfig,
   PartialStrategySetup,
 } from "@gearbox-protocol/liquidator-v2-config";
-import { lowerHealthFactor } from "@gearbox-protocol/sdk/dev";
+import {
+  CannotLowerHealthFactorError,
+  lowerHealthFactor,
+} from "@gearbox-protocol/sdk/dev";
 import {
   AddressMap,
   type CreditAccountData,
@@ -69,7 +72,16 @@ export class OptimisticLTs {
       this.sdk,
       ca,
       { hf, logger: this.logger },
-    );
+    ).catch(e => {
+      if (e instanceof CannotLowerHealthFactorError) {
+        throw new LiquidationSkippedError(
+          "cannot-lower-health-factor",
+          e.message,
+          { cause: e },
+        );
+      }
+      throw e;
+    });
     this.#pending.upsert(ca.creditAccount, { oldLTs, newLTs });
     return {
       account,

@@ -40,6 +40,8 @@ export type SkipReason =
   | "not-optimally-repayable"
   /** The account holds a token that has no reserve price feed */
   | "no-reserve-price-feed"
+  /** Lowering liquidation thresholds cannot make the account liquidatable: its collateral has no weighted value, or its underlying balance covers the debt */
+  | "cannot-lower-health-factor"
   /** The SDK says the account cannot be partially liquidated from a wallet */
   | "not-partially-liquidatable"
   /** The liquidator's wallet holds less of the underlying than the liquidation needs */
@@ -62,12 +64,17 @@ export interface OptimisticSkippedError {
 }
 
 /**
- * A call or a simulation reverted, and the revert data could be read
+ * One call on the path of a revert
  */
-export interface OptimisticRevertedError {
-  code: "reverted";
-  /** Step that was running. Absent when the liquidator could not tell */
-  step?: LiquidationStep;
+export interface RevertedCall {
+  /**
+   * Address of the contract that was called: the credit facade, a liquidator contract or a helper.
+   */
+  contract?: Address;
+  /** Label of the contract, the same one the trace file shows, e.g. `Gearbox::RouterV3` */
+  label?: string;
+  /** Function that was called, e.g. `liquidateCreditAccount`, or its 4-byte selector when it is unknown */
+  functionName?: string;
   /**
    * What the contract reverted with: the custom error name (`SafeTransferFailed`),
    * the `require` message, or the 4-byte selector when the error is in none of the liquidator's ABIs
@@ -78,12 +85,20 @@ export interface OptimisticRevertedError {
    * and arrays or objects of those. Absent when it has none
    */
   revertArgs?: readonly unknown[];
-  /** Function that was called, e.g. `liquidateCreditAccount` */
-  functionName?: string;
+}
+
+/**
+ * A call or a simulation reverted, and the revert data could be read
+ */
+export interface OptimisticRevertedError {
+  code: "reverted";
+  /** Step that was running. Absent when the liquidator could not tell */
+  step?: LiquidationStep;
   /**
-   * Address of the contract that was called: the credit facade, a liquidator contract or a helper.
+   * Calls on the path of the revert, outermost first: the last one is where the revert originated.
+   * Read from the trace file; a single top-level call when there is no trace
    */
-  contract?: Address;
+  reverts: RevertedCall[];
 }
 
 /**
@@ -93,6 +108,11 @@ export interface OptimisticRevertedError {
 export interface OptimisticTxRevertedError {
   code: "tx-reverted";
   txHash: Hex;
+  /**
+   * Calls on the path of the revert, outermost first, read from the trace of the transaction.
+   * Absent when it could not be read
+   */
+  reverts?: RevertedCall[];
 }
 
 /**

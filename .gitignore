@@ -4,6 +4,7 @@
 .history/
 .idea/
 artifacts/
+!packages/liquidator-contracts/src/artifacts/
 build/
 dist/
 cache/

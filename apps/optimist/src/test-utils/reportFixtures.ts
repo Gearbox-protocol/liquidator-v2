@@ -18,7 +18,7 @@ export const SKIPPED: OptimisticError = {
 export const REVERTED: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "SafeTransferFailed",
+  reverts: [{ revert: "SafeTransferFailed" }],
 };
 
 /**

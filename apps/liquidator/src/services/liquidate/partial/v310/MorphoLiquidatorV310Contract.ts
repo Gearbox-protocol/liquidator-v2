@@ -1,11 +1,7 @@
 import {
-  morphoLiquidatorAbi,
-  morphoUnwinderAbi,
-} from "@gearbox-protocol/liquidator-contracts/abi";
-import {
-  MorphoLiquidator_bytecode,
-  MorphoUnwinder_bytecode,
-} from "@gearbox-protocol/liquidator-contracts/bytecode";
+  MorphoLiquidator,
+  MorphoUnwinder,
+} from "@gearbox-protocol/liquidator-contracts/artifacts";
 import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import type { Address } from "viem";
 
@@ -14,16 +10,8 @@ import PartialLiquidatorV310Contract, {
 } from "./PartialLiquidatorV310Contract.js";
 
 const ARTIFACTS = {
-  partial: {
-    contractType: "MorphoLiquidator",
-    abi: morphoLiquidatorAbi,
-    bytecode: MorphoLiquidator_bytecode,
-  },
-  deleverage: {
-    contractType: "MorphoUnwinder",
-    abi: morphoUnwinderAbi,
-    bytecode: MorphoUnwinder_bytecode,
-  },
+  partial: MorphoLiquidator,
+  deleverage: MorphoUnwinder,
 } satisfies PartialLiquidatorArtifacts;
 
 export class MorphoLiquidatorV310Contract extends PartialLiquidatorV310Contract<
@@ -37,11 +25,7 @@ export class MorphoLiquidatorV310Contract extends PartialLiquidatorV310Contract<
   }
 
   protected deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
-    return this.deployer.ensureExists({
-      abi: this.artifact.abi,
-      bytecode: this.artifact.bytecode,
-      // constructor(address _owner, address _morpho)
-      args: [this.owner, this.#morpho],
-    });
+    // constructor(address _owner, address _morpho)
+    return this.ensureExists(this.artifact, [this.owner, this.#morpho]);
   }
 }

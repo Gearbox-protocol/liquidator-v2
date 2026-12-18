@@ -11,10 +11,15 @@ export function formatOptimisticError(error: OptimisticError): string {
 
 function reason(error: OptimisticError): string {
   switch (error.code) {
-    case "reverted":
-      return error.functionName
-        ? `${error.revert} in ${error.functionName}`
-        : error.revert;
+    case "reverted": {
+      const [top] = error.reverts;
+      if (!top) {
+        return "reverted";
+      }
+      return top.functionName
+        ? `${top.revert} in ${top.functionName}`
+        : top.revert;
+    }
     case "tx-reverted":
       return "transaction reverted";
     case "other":

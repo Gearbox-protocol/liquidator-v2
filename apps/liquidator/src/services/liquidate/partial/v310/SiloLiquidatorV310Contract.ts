@@ -1,13 +1,8 @@
 import {
-  siloFlTakerAbi,
-  siloLiquidatorAbi,
-  siloUnwinderAbi,
-} from "@gearbox-protocol/liquidator-contracts/abi";
-import {
-  SiloFLTaker_bytecode,
-  SiloLiquidator_bytecode,
-  SiloUnwinder_bytecode,
-} from "@gearbox-protocol/liquidator-contracts/bytecode";
+  SiloFLTaker,
+  SiloLiquidator,
+  SiloUnwinder,
+} from "@gearbox-protocol/liquidator-contracts/artifacts";
 import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import { hexEq } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
@@ -18,16 +13,8 @@ import PartialLiquidatorV310Contract, {
 } from "./PartialLiquidatorV310Contract.js";
 
 const ARTIFACTS = {
-  partial: {
-    contractType: "SiloLiquidator",
-    abi: siloLiquidatorAbi,
-    bytecode: SiloLiquidator_bytecode,
-  },
-  deleverage: {
-    contractType: "SiloUnwinder",
-    abi: siloUnwinderAbi,
-    bytecode: SiloUnwinder_bytecode,
-  },
+  partial: SiloLiquidator,
+  deleverage: SiloUnwinder,
 } satisfies PartialLiquidatorArtifacts;
 
 export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
@@ -40,28 +27,25 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
   }
 
   protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
-    const { address: siloFLTakerAddr } = await this.deployer.ensureExists({
-      abi: siloFlTakerAbi,
-      bytecode: SiloFLTaker_bytecode,
-      // constructor(address _owner)
-      args: [this.owner],
-    });
+    // constructor(address _owner)
+    const { address: siloFLTakerAddr } = await this.ensureExists(SiloFLTaker, [
+      this.owner,
+    ]);
     this.logger.debug(`fl taker address: ${siloFLTakerAddr}`);
     this.#siloFLTaker = siloFLTakerAddr;
 
-    const liquidator = await this.deployer.ensureExists({
-      abi: this.artifact.abi,
-      bytecode: this.artifact.bytecode,
-      // constructor(address _owner, address _siloFLTaker)
-      args: [this.owner, this.siloFLTaker],
-    });
+    // constructor(address _owner, address _siloFLTaker)
+    const liquidator = await this.ensureExists(this.artifact, [
+      this.owner,
+      this.siloFLTaker,
+    ]);
 
     // siloFLTaker.setTokenToSilo(tokenTestSuite.addressOf(TOKEN_USDC_e), SONIC_USDCE_SILO);
     // siloFLTaker.setTokenToSilo(tokenTestSuite.addressOf(TOKEN_wS), SONIC_WS_SILO);
 
     const isAllowed = await this.client.pub.readContract({
       address: this.siloFLTaker,
-      abi: siloFlTakerAbi,
+      abi: SiloFLTaker.abi,
       functionName: "allowedFLReceiver",
       args: [liquidator.address],
     });
@@ -70,7 +54,7 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
     if (!isAllowed) {
       const receipt = await this.client.simulateAndWrite({
         address: this.siloFLTaker,
-        abi: siloFlTakerAbi,
+        abi: SiloFLTaker.abi,
         functionName: "setAllowedFLReceiver",
         args: [liquidator.address, true],
       });
@@ -94,7 +78,7 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
 
     const currentSilo = await this.client.pub.readContract({
       address: this.siloFLTaker,
-      abi: siloFlTakerAbi,
+      abi: SiloFLTaker.abi,
       functionName: "tokenToSilo",
       args: [token],
     });
@@ -103,7 +87,7 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
     if (!hexEq(currentSilo, silo)) {
       const receipt = await this.client.simulateAndWrite({
         address: this.siloFLTaker,
-        abi: siloFlTakerAbi,
+        abi: SiloFLTaker.abi,
         functionName: "setTokenToSilo",
         args: [token, silo],
       });
