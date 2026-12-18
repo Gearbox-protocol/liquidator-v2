@@ -40,6 +40,8 @@ export type SkipReason =
   | "not-optimally-repayable"
   /** The account holds a token that has no reserve price feed */
   | "no-reserve-price-feed"
+  /** Lowering liquidation thresholds cannot make the account liquidatable: its collateral has no weighted value, or its underlying balance covers the debt */
+  | "cannot-lower-health-factor"
   /** The SDK says the account cannot be partially liquidated from a wallet */
   | "not-partially-liquidatable"
   /** The liquidator's wallet holds less of the underlying than the liquidation needs */
@@ -596,6 +598,4 @@ export interface OptimisticEndRecord {
  * One line of the NDJSON track file `<track id>.ndjson`
  */
 export type OptimisticRecord<N extends Numberish = Numberish> =
-  | OptimisticStartRecord<N>
-  | OptimisticResultRecord<N>
-  | OptimisticEndRecord;
+  OptimisticStartRecord<N> | OptimisticResultRecord<N> | OptimisticEndRecord;
