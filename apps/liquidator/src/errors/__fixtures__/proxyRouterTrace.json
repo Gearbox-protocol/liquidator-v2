@@ -1,0 +1,211 @@
+{
+  "arena": [
+    {
+      "parent": null,
+      "children": [1],
+      "idx": 0,
+      "trace": {
+        "depth": 0,
+        "success": false,
+        "caller": "0x0000000000000000000000000000000000000000",
+        "address": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+        "maybe_precompile": null,
+        "selfdestruct_address": null,
+        "selfdestruct_refund_target": null,
+        "selfdestruct_transferred_value": null,
+        "kind": "CALL",
+        "value": "0x0",
+        "data": "0xbcbaf487000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000000000000000000000000000000000000000000005",
+        "output": "0xcd0091480000000000000000000000000000000000000000000000000000000000000005",
+        "bytecode": null,
+        "gas_used": 12806,
+        "gas_limit": 29978428,
+        "gas_refund_counter": 0,
+        "status": "Revert",
+        "steps": [],
+        "step_deltas": [],
+        "decoded": {
+          "label": "Gearbox::Proxy",
+          "return_data": "RouteFailed(5)",
+          "call_data": {
+            "signature": "liquidate(address,uint256)",
+            "args": [
+              "Gearbox::RouterV3: [0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512]",
+              "5"
+            ]
+          }
+        }
+      },
+      "logs": [],
+      "ordering": [
+        {
+          "Call": 0
+        }
+      ]
+    },
+    {
+      "parent": 0,
+      "children": [2],
+      "idx": 1,
+      "trace": {
+        "depth": 1,
+        "success": false,
+        "caller": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+        "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+        "maybe_precompile": null,
+        "selfdestruct_address": null,
+        "selfdestruct_refund_target": null,
+        "selfdestruct_transferred_value": null,
+        "kind": "DELEGATECALL",
+        "value": "0x0",
+        "data": "0xbcbaf487000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f05120000000000000000000000000000000000000000000000000000000000000005",
+        "output": "0xcd0091480000000000000000000000000000000000000000000000000000000000000005",
+        "bytecode": null,
+        "gas_used": 10022,
+        "gas_limit": 29507310,
+        "gas_refund_counter": 0,
+        "status": "Revert",
+        "steps": [],
+        "step_deltas": [],
+        "decoded": {
+          "label": null,
+          "return_data": "RouteFailed(5)",
+          "call_data": {
+            "signature": "liquidate(address,uint256)",
+            "args": [
+              "Gearbox::RouterV3: [0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512]",
+              "5"
+            ]
+          }
+        }
+      },
+      "logs": [],
+      "ordering": [
+        {
+          "Call": 0
+        }
+      ]
+    },
+    {
+      "parent": 1,
+      "children": [3, 4],
+      "idx": 2,
+      "trace": {
+        "depth": 2,
+        "success": false,
+        "caller": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+        "address": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+        "maybe_precompile": null,
+        "selfdestruct_address": null,
+        "selfdestruct_refund_target": null,
+        "selfdestruct_transferred_value": null,
+        "kind": "CALL",
+        "value": "0x0",
+        "data": "0xb980c78f0000000000000000000000000000000000000000000000000000000000000005",
+        "output": "0xcd0091480000000000000000000000000000000000000000000000000000000000000005",
+        "bytecode": null,
+        "gas_used": 6522,
+        "gas_limit": 29042854,
+        "gas_refund_counter": 0,
+        "status": "Revert",
+        "steps": [],
+        "step_deltas": [],
+        "decoded": {
+          "label": "Gearbox::RouterV3",
+          "return_data": "RouteFailed(5)",
+          "call_data": {
+            "signature": "route(uint256)",
+            "args": ["5"]
+          }
+        }
+      },
+      "logs": [],
+      "ordering": [
+        {
+          "Call": 0
+        },
+        {
+          "Call": 1
+        }
+      ]
+    },
+    {
+      "parent": 2,
+      "children": [],
+      "idx": 3,
+      "trace": {
+        "depth": 3,
+        "success": false,
+        "caller": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+        "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+        "maybe_precompile": null,
+        "selfdestruct_address": null,
+        "selfdestruct_refund_target": null,
+        "selfdestruct_transferred_value": null,
+        "kind": "STATICCALL",
+        "value": "0x0",
+        "data": "0xa9059cbb00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001",
+        "output": "0x32fb7c980000000000000000000000000000000000000000000000000000000000000007",
+        "bytecode": null,
+        "gas_used": 909,
+        "gas_limit": 28585639,
+        "gas_refund_counter": 0,
+        "status": "Revert",
+        "steps": [],
+        "step_deltas": [],
+        "decoded": {
+          "label": null,
+          "return_data": "Paused(7)",
+          "call_data": {
+            "signature": "transfer(address,uint256)",
+            "args": [
+              "ECRecover: [0x0000000000000000000000000000000000000001]",
+              "1"
+            ]
+          }
+        }
+      },
+      "logs": [],
+      "ordering": []
+    },
+    {
+      "parent": 2,
+      "children": [],
+      "idx": 4,
+      "trace": {
+        "depth": 3,
+        "success": false,
+        "caller": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+        "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+        "maybe_precompile": null,
+        "selfdestruct_address": null,
+        "selfdestruct_refund_target": null,
+        "selfdestruct_transferred_value": null,
+        "kind": "CALL",
+        "value": "0x0",
+        "data": "0xa9059cbb00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000005",
+        "output": "0x32fb7c980000000000000000000000000000000000000000000000000000000000000007",
+        "bytecode": null,
+        "gas_used": 909,
+        "gas_limit": 28583860,
+        "gas_refund_counter": 0,
+        "status": "Revert",
+        "steps": [],
+        "step_deltas": [],
+        "decoded": {
+          "label": null,
+          "return_data": "Paused(7)",
+          "call_data": {
+            "signature": "transfer(address,uint256)",
+            "args": [
+              "SHA-256: [0x0000000000000000000000000000000000000002]",
+              "5"
+            ]
+          }
+        }
+      },
+      "logs": [],
+      "ordering": []
+    }
+  ]
+}

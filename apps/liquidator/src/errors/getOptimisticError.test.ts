@@ -1,4 +1,5 @@
-import { SimulationError } from "@gearbox-protocol/sdk/onchain";
+import type { RevertedCall } from "@gearbox-protocol/liquidator-v2-config";
+import { AddressMap, SimulationError } from "@gearbox-protocol/sdk/onchain";
 import {
   type Address,
   BaseError,
@@ -18,6 +19,7 @@ import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
 const FACADE: Address = "0xD032Ae98974063Aa4F24d65358f947EE198E4944";
+const TOKEN: Address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 
 const abi = parseAbi([
   "function liquidateCreditAccount(address creditAccount, address to)",
@@ -53,7 +55,7 @@ describe("getOptimisticError", () => {
       "zero-optimal-amount",
       "optimal liquidation amount is zero",
     );
-    expect(getOptimisticError(e, "preview")).toEqual({
+    expect(getOptimisticError(e, { step: "preview" })).toEqual({
       code: "skipped",
       reason: "zero-optimal-amount",
       message: "optimal liquidation amount is zero",
@@ -68,7 +70,7 @@ describe("getOptimisticError", () => {
     const e = new BaseError("cant preview partial wallet liquidation", {
       cause: skip,
     });
-    expect(getOptimisticError(e, "preview")).toEqual({
+    expect(getOptimisticError(e, { step: "preview" })).toEqual({
       code: "skipped",
       reason: "not-partially-liquidatable",
       message: "account cannot be partially liquidated",
@@ -81,7 +83,7 @@ describe("getOptimisticError", () => {
       "credit account is not liquidatable",
       { cause: executionError(safeTransferFailed) },
     );
-    expect(getOptimisticError(e, "simulate")).toMatchObject({
+    expect(getOptimisticError(e, { step: "simulate" })).toMatchObject({
       code: "skipped",
       reason: "not-liquidatable",
     });
@@ -91,13 +93,51 @@ describe("getOptimisticError", () => {
     const e = new BaseError("outer", {
       cause: executionError(safeTransferFailed),
     });
-    expect(getOptimisticError(e, "simulate")).toEqual({
+    expect(getOptimisticError(e, { step: "simulate" })).toEqual({
       code: "reverted",
       step: "simulate",
-      revert: "SafeTransferFailed",
-      functionName: "liquidateCreditAccount",
-      contract: FACADE,
+      reverts: [
+        {
+          revert: "SafeTransferFailed",
+          functionName: "liquidateCreditAccount",
+          contract: FACADE,
+        },
+      ],
     });
+  });
+
+  it("labels the contract of a revert decoded by viem", () => {
+    const labels = new AddressMap([[FACADE, "Gearbox::CreditFacadeV3"]]);
+    expect(
+      getOptimisticError(executionError(safeTransferFailed), { labels }),
+    ).toMatchObject({
+      reverts: [{ contract: FACADE, label: "Gearbox::CreditFacadeV3" }],
+    });
+  });
+
+  it("prefers the reverts read from the trace", () => {
+    const tracedReverts: RevertedCall[] = [
+      {
+        contract: FACADE,
+        functionName: "liquidateCreditAccount",
+        revert: "SafeTransferFailed",
+      },
+      { contract: TOKEN, functionName: "transfer", revert: "paused" },
+    ];
+    expect(
+      getOptimisticError(executionError(safeTransferFailed), {
+        step: "simulate",
+        tracedReverts,
+      }),
+    ).toEqual({ code: "reverted", step: "simulate", reverts: tracedReverts });
+  });
+
+  it("falls back to the top-level revert when the trace has none", () => {
+    expect(
+      getOptimisticError(executionError(safeTransferFailed), {
+        tracedReverts: [],
+      }),
+    ).toMatchObject({ reverts: [{ revert: "SafeTransferFailed" }] });
   });
 
   it("keeps revert arguments as decoded, bigints included", () => {
@@ -106,16 +146,19 @@ describe("getOptimisticError", () => {
       errorName: "InsufficientBalance",
       args: [FACADE, 10n ** 30n],
     });
-    const result = getOptimisticError(executionError(data), "simulate");
+    const result = getOptimisticError(executionError(data), {
+      step: "simulate",
+    });
     expect(result).toMatchObject({
       code: "reverted",
-      revert: "InsufficientBalance",
-      revertArgs: [FACADE, 10n ** 30n],
+      reverts: [
+        { revert: "InsufficientBalance", revertArgs: [FACADE, 10n ** 30n] },
+      ],
     });
     if (result.code !== "reverted") {
       throw new Error("expected reverted");
     }
-    expect(typeof result.revertArgs?.[1]).toBe("bigint");
+    expect(typeof result.reverts[0].revertArgs?.[1]).toBe("bigint");
   });
 
   it("uses the require message as the revert", () => {
@@ -124,22 +167,30 @@ describe("getOptimisticError", () => {
       errorName: "Error",
       args: ["not enough collateral"],
     });
-    expect(getOptimisticError(executionError(data), "simulate")).toEqual({
+    expect(
+      getOptimisticError(executionError(data), { step: "simulate" }),
+    ).toEqual({
       code: "reverted",
       step: "simulate",
-      revert: "not enough collateral",
-      functionName: "liquidateCreditAccount",
-      contract: FACADE,
+      reverts: [
+        {
+          revert: "not enough collateral",
+          functionName: "liquidateCreditAccount",
+          contract: FACADE,
+        },
+      ],
     });
   });
 
   it("uses the selector of an error that is not in the ABI", () => {
     const data: Hex =
       "0x12345678000000000000000000000000000000000000000000000000000000000000002a";
-    expect(getOptimisticError(executionError(data), "send")).toMatchObject({
+    expect(
+      getOptimisticError(executionError(data), { step: "send" }),
+    ).toMatchObject({
       code: "reverted",
       step: "send",
-      revert: "0x12345678",
+      reverts: [{ revert: "0x12345678" }],
     });
   });
 
@@ -154,12 +205,31 @@ describe("getOptimisticError", () => {
       { to: FACADE, data: callData },
       [...abi],
     );
-    expect(getOptimisticError(e, "simulate")).toEqual({
+    expect(getOptimisticError(e, { step: "simulate" })).toEqual({
       code: "reverted",
       step: "simulate",
-      revert: "SafeTransferFailed",
-      functionName: "liquidateCreditAccount",
-      contract: FACADE,
+      reverts: [
+        {
+          revert: "SafeTransferFailed",
+          functionName: "liquidateCreditAccount",
+          contract: FACADE,
+        },
+      ],
+    });
+  });
+
+  it("returns the traced reverts of a mined transaction", () => {
+    const transactionHash: Hex = `0x${"ab".repeat(32)}`;
+    const e = new TransactionRevertedError({
+      transactionHash,
+    } as TransactionReceipt);
+    const tracedReverts: RevertedCall[] = [
+      { contract: TOKEN, functionName: "transfer", revert: "paused" },
+    ];
+    expect(getOptimisticError(e, { tracedReverts })).toEqual({
+      code: "tx-reverted",
+      txHash: transactionHash,
+      reverts: tracedReverts,
     });
   });
 
@@ -168,7 +238,7 @@ describe("getOptimisticError", () => {
     const e = new TransactionRevertedError({
       transactionHash,
     } as TransactionReceipt);
-    expect(getOptimisticError(e, "send")).toEqual({
+    expect(getOptimisticError(e, { step: "send" })).toEqual({
       code: "tx-reverted",
       txHash: transactionHash,
     });
@@ -176,7 +246,7 @@ describe("getOptimisticError", () => {
 
   it("returns other with the step for a plain error", () => {
     const e = new Error(`no route found\n${"x".repeat(300)}`);
-    expect(getOptimisticError(e, "preview")).toEqual({
+    expect(getOptimisticError(e, { step: "preview" })).toEqual({
       code: "other",
       step: "preview",
       name: "Error",
@@ -190,7 +260,7 @@ describe("getOptimisticError", () => {
     const e = new BaseError("cant preview full liquidation", {
       cause: new BaseError("wrapper", { cause }),
     });
-    expect(getOptimisticError(e, "preview")).toEqual({
+    expect(getOptimisticError(e, { step: "preview" })).toEqual({
       code: "other",
       step: "preview",
       name: "BaseError",

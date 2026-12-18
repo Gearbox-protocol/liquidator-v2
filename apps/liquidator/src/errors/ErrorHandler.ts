@@ -1,16 +1,19 @@
 import { spawn } from "node:child_process";
 import events from "node:events";
 import { createWriteStream } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
+import { finished } from "node:stream/promises";
 import * as liquidatorAbis from "@gearbox-protocol/liquidator-contracts/abi";
 import type {
   CommonSchema,
   LiquidationStep,
   OptimisticError,
+  RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
+  AddressMap,
   json_stringify,
   type OnchainSDK,
   SimulationError,
@@ -29,6 +32,7 @@ import { type ILogger, Logger } from "../log/index.js";
 import { errorAbis } from "./abis.js";
 import { CastHome } from "./CastHome.js";
 import { getOptimisticError } from "./getOptimisticError.js";
+import { getRevertedCalls } from "./getRevertedCalls.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 import { traceFileName } from "./traceFileName.js";
@@ -72,6 +76,16 @@ export class ErrorHandler {
    */
   #castHome?: Promise<CastHome | undefined>;
 
+  /**
+   * Every ABI the liquidator knows: cast decodes traces with them
+   */
+  #abis?: Abi[];
+
+  /**
+   * Errors of {@link #abis}, to decode revert data read from traces
+   */
+  #errorAbi?: Abi;
+
   public async explain(
     error: unknown,
     opts: ExplainOptions = {},
@@ -79,16 +93,76 @@ export class ErrorHandler {
     if (error instanceof PreDecodedError) {
       return error.decoded;
     }
-    const optimisticError = getOptimisticError(error, opts.step);
+    let text: ExplainedText;
     try {
-      return { ...(await this.#explain(error, opts)), error: optimisticError };
+      text = await this.#explain(error, opts);
     } catch (e) {
-      return {
-        shortMessage: e instanceof Error ? e.message : String(e),
-        longMessage: e instanceof Error ? e.message : String(e),
-        error: optimisticError,
-      };
+      const message = e instanceof Error ? e.message : String(e);
+      text = { shortMessage: message, longMessage: message };
     }
+    const labels = this.#getAddressLabels(opts.creditAccount);
+    const tracedReverts = text.traceFile
+      ? await this.#readRevertedCalls(text.traceFile, labels)
+      : undefined;
+    return {
+      ...text,
+      error: getOptimisticError(error, {
+        step: opts.step,
+        labels,
+        tracedReverts,
+      }),
+    };
+  }
+
+  /**
+   * Calls on the path of the revert in a saved trace file.
+   * Undefined when the file cannot be read, e.g. cast timed out and left it incomplete
+   */
+  async #readRevertedCalls(
+    traceFile: string,
+    labels?: AddressMap<string>,
+  ): Promise<RevertedCall[] | undefined> {
+    try {
+      const content = await readFile(
+        path.resolve(this.config.outDir, traceFile),
+        "utf-8",
+      );
+      return getRevertedCalls(JSON.parse(content), {
+        abi: this.#getErrorAbi(),
+        labels,
+      });
+    } catch (e) {
+      this.log.debug(
+        `cannot read reverted calls from ${traceFile}: ${`${e}`.slice(0, 300)}`,
+      );
+      return undefined;
+    }
+  }
+
+  #getAddressLabels(creditAccount?: Address): AddressMap<string> | undefined {
+    try {
+      return new AddressMap(traceLabels(this.sdk, creditAccount));
+    } catch (e) {
+      this.log.debug(`cannot get address labels: ${e}`);
+      return undefined;
+    }
+  }
+
+  #getAbis(): Abi[] {
+    this.#abis ??= [
+      ...this.sdk.contractAbis(),
+      ...Object.values(liquidatorAbis),
+      errorAbis,
+      erc20Abi,
+    ];
+    return this.#abis;
+  }
+
+  #getErrorAbi(): Abi {
+    this.#errorAbi ??= this.#getAbis()
+      .flat()
+      .filter(item => item.type === "error");
+    return this.#errorAbi;
   }
 
   async #explain(error: unknown, opts: ExplainOptions): Promise<ExplainedText> {
@@ -248,7 +322,9 @@ export class ErrorHandler {
       const loggedArgs = fullArgs.map(a => (a.length > 66 ? "<data>" : a));
       this.log.debug(`running ${[cmd, ...loggedArgs].join(" ")}`);
       const exitCode = await this.#spawnPiped(cmd, fullArgs, out, env);
+      // the file is read back right after this returns
       out.end();
+      await finished(out);
       // `timeout` exits with 124 when the deadline is reached
       if (useTimeout && exitCode === 124) {
         this.log.warn(`cast timed out after ${castTimeout}: ${command}`);
@@ -272,12 +348,7 @@ export class ErrorHandler {
   async #createCastHome(): Promise<CastHome | undefined> {
     const start = performance.now();
     try {
-      const abis: Abi[] = [
-        ...this.sdk.contractAbis(),
-        ...Object.values(liquidatorAbis),
-        errorAbis,
-        erc20Abi,
-      ];
+      const abis = this.#getAbis();
       const home = await CastHome.create(abis);
       const elapsed = Math.round(performance.now() - start);
       this.log.debug(

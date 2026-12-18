@@ -47,8 +47,14 @@ function result(
 const REVERTED: OptimisticError = {
   code: "reverted",
   step: "simulate",
-  revert: "InsufficientBalance",
-  revertArgs: [ASSET, 10n ** 30n],
+  reverts: [
+    {
+      contract: CM,
+      functionName: "liquidateCreditAccount",
+      revert: "InsufficientBalance",
+      revertArgs: [ASSET, 10n ** 30n],
+    },
+  ],
 };
 
 const MULTILINE: OptimisticError = {
@@ -171,7 +177,7 @@ describe("track file round trip", () => {
 
     const [r, , reverted] = parsed.results;
     if (reverted.error?.code === "reverted") {
-      expect(typeof reverted.error.revertArgs?.[1]).toBe("bigint");
+      expect(typeof reverted.error.reverts[0].revertArgs?.[1]).toBe("bigint");
     }
     expect(typeof r.gasUsed).toBe("bigint");
     expect(typeof r.hfBefore).toBe("bigint");

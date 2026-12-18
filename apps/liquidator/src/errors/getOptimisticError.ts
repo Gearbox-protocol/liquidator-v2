@@ -1,25 +1,41 @@
 import type {
   LiquidationStep,
   OptimisticError,
-  OptimisticRevertedError,
+  RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
-import { SimulationError } from "@gearbox-protocol/sdk/onchain";
+import {
+  type AddressMap,
+  SimulationError,
+} from "@gearbox-protocol/sdk/onchain";
 import {
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
 } from "viem";
+import { decodeRevert } from "./decodeRevert.js";
 import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
+export interface GetOptimisticErrorOptions {
+  /** Step that was running when the error was thrown */
+  step?: LiquidationStep;
+  /** Used to label the contract when the revert is not read from a trace */
+  labels?: AddressMap<string>;
+  /**
+   * Calls on the path of the revert, read from the trace file.
+   * When empty or absent, the revert is the top-level call that viem decoded
+   */
+  tracedReverts?: RevertedCall[];
+}
+
 /**
  * Turns an error thrown during an optimistic liquidation into its structured form
- * @param step step that was running when the error was thrown
  */
 export function getOptimisticError(
   error: unknown,
-  step?: LiquidationStep,
+  options: GetOptimisticErrorOptions = {},
 ): OptimisticError {
+  const { step, labels, tracedReverts } = options;
   const chain = causeChain(error);
 
   // a skip can wrap a revert, and can itself be wrapped, e.g. in `BaseError("cant preview ...")`
@@ -34,7 +50,13 @@ export function getOptimisticError(
 
   const reverted = findInChain(chain, ContractFunctionRevertedError);
   if (reverted) {
-    return revertedError(reverted, chain, step);
+    return {
+      code: "reverted",
+      step,
+      reverts: tracedReverts?.length
+        ? tracedReverts
+        : [topLevelRevert(reverted, chain, labels)],
+    };
   }
 
   const txReverted = findInChain(chain, TransactionRevertedError);
@@ -42,6 +64,7 @@ export function getOptimisticError(
     return {
       code: "tx-reverted",
       txHash: txReverted.receipt.transactionHash,
+      ...(tracedReverts?.length ? { reverts: tracedReverts } : {}),
     };
   }
 
@@ -59,35 +82,21 @@ export function getOptimisticError(
   };
 }
 
-function revertedError(
+function topLevelRevert(
   reverted: ContractFunctionRevertedError,
   chain: unknown[],
-  step?: LiquidationStep,
-): OptimisticRevertedError {
-  const { data, reason, signature, raw } = reverted;
-  // `Error(string)` and `Panic(uint256)` are not custom errors: what they say is in `reason`
-  const isCustom =
-    !!data?.errorName &&
-    data.errorName !== "Error" &&
-    data.errorName !== "Panic";
-  const revert =
-    (isCustom ? data?.errorName : undefined) ??
-    reason ??
-    data?.errorName ??
-    signature ??
-    raw?.slice(0, 10) ??
-    "unknown";
-  const args = isCustom ? data?.args : undefined;
-
+  labels?: AddressMap<string>,
+): RevertedCall {
   const execution = findInChain(chain, ContractFunctionExecutionError);
   const simulation = findInChain(chain, SimulationError);
+  const contract =
+    execution?.contractAddress ?? simulation?.request.to ?? undefined;
+  const label = contract ? labels?.get(contract) : undefined;
   return {
-    code: "reverted",
-    step,
-    revert,
-    revertArgs: args?.length ? args : undefined,
+    contract,
+    label,
     functionName: execution?.functionName,
-    contract: execution?.contractAddress ?? simulation?.request.to ?? undefined,
+    ...decodeRevert(reverted),
   };
 }
 

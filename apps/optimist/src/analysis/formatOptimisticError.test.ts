@@ -10,19 +10,52 @@ describe("formatOptimisticError", () => {
       {
         code: "reverted",
         step: "simulate",
-        revert: "SafeTransferFailed",
-        functionName: "liquidateCreditAccount",
+        reverts: [
+          {
+            revert: "SafeTransferFailed",
+            functionName: "liquidateCreditAccount",
+          },
+        ],
       },
       "SafeTransferFailed in liquidateCreditAccount",
     ],
     [
+      "top-level call of a revert path",
+      {
+        code: "reverted",
+        step: "preview",
+        reverts: [
+          {
+            label: "Gearbox::PartialLiquidator",
+            functionName: "previewPartialLiquidation",
+            revert: "RouteFailed",
+          },
+          {
+            label: "Gearbox::RouterV3",
+            functionName: "routeOneToOneDiff",
+            revert: "no optimal edge found",
+          },
+        ],
+      },
+      "RouteFailed in previewPartialLiquidation",
+    ],
+    [
       "revert without a function name",
-      { code: "reverted", revert: "0x532e7bb6" },
+      { code: "reverted", reverts: [{ revert: "0x532e7bb6" }] },
       "0x532e7bb6",
     ],
     [
       "mined transaction that reverted",
       { code: "tx-reverted", txHash: "0x1234" },
+      "transaction reverted",
+    ],
+    [
+      "mined transaction with its revert path",
+      {
+        code: "tx-reverted",
+        txHash: "0x1234",
+        reverts: [{ revert: "SafeTransferFailed" }],
+      },
       "transaction reverted",
     ],
     [
