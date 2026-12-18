@@ -4,7 +4,6 @@ import type {
   PartialLiquidatorSchema,
   PartialStrategyPreview,
 } from "@gearbox-protocol/liquidator-v2-config";
-import { Create2Deployer } from "@gearbox-protocol/sdk/dev";
 import type {
   CreditAccountData,
   CreditSuite,
@@ -17,44 +16,31 @@ import {
   VERSION_RANGE_310,
 } from "@gearbox-protocol/sdk/onchain";
 import {
-  type Abi,
-  type Account,
   type Address,
-  type Chain,
   encodeAbiParameters,
   encodeFunctionData,
   type Hex,
   isAddressEqual,
   parseAbi,
-  type Transport,
 } from "viem";
 import { errorAbis } from "../../../../errors/index.js";
+import type { ContractArtifact } from "../../DeployableContract.js";
 import type { LiquidationRequest } from "../../types.js";
 import { AbstractPartialLiquidatorContract } from "../AbstractPartialLiquidatorContract.js";
 import type { RawPartialLiquidationPreview } from "../types.js";
 import { humanizePreviewPartialLiquidation } from "../utils.js";
-
-export interface PartialLiquidatorArtifact {
-  /**
-   * Solidity contract name
-   */
-  contractType: string;
-  abi: Abi;
-  bytecode: Hex;
-}
 
 /**
  * Main contract of a partial liquidator for each liquidation mode that uses one
  */
 export type PartialLiquidatorArtifacts = Record<
   (PartialLiquidatorSchema | DeleverageLiquidatorSchema)["liquidationMode"],
-  PartialLiquidatorArtifact
+  ContractArtifact
 >;
 
 export default abstract class PartialLiquidatorV310Contract<
   T extends PartialLiquidatorArtifacts,
 > extends AbstractPartialLiquidatorContract {
-  protected readonly deployer: Create2Deployer<Transport, Chain, Account>;
   /**
    * Main contract for the current liquidation mode
    */
@@ -63,7 +49,6 @@ export default abstract class PartialLiquidatorV310Contract<
 
   constructor(name: string, artifacts: T) {
     super(name, 310);
-    this.deployer = new Create2Deployer(this.sdk, this.client.wallet);
     this.artifact = artifacts[this.config.liquidationMode];
   }
 

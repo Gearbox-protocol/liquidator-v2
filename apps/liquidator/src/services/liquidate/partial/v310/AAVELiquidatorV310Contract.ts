@@ -1,13 +1,8 @@
 import {
-  aaveFlTakerAbi,
-  aaveLiquidatorAbi,
-  aaveUnwinderAbi,
-} from "@gearbox-protocol/liquidator-contracts/abi";
-import {
-  AaveFLTaker_bytecode,
-  AaveLiquidator_bytecode,
-  AaveUnwinder_bytecode,
-} from "@gearbox-protocol/liquidator-contracts/bytecode";
+  AaveFLTaker,
+  AaveLiquidator,
+  AaveUnwinder,
+} from "@gearbox-protocol/liquidator-contracts/artifacts";
 import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import type { CreditSuite } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
@@ -17,16 +12,8 @@ import PartialLiquidatorV310Contract, {
 } from "./PartialLiquidatorV310Contract.js";
 
 const ARTIFACTS = {
-  partial: {
-    contractType: "AaveLiquidator",
-    abi: aaveLiquidatorAbi,
-    bytecode: AaveLiquidator_bytecode,
-  },
-  deleverage: {
-    contractType: "AaveUnwinder",
-    abi: aaveUnwinderAbi,
-    bytecode: AaveUnwinder_bytecode,
-  },
+  partial: AaveLiquidator,
+  deleverage: AaveUnwinder,
 } satisfies PartialLiquidatorArtifacts;
 
 export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract<
@@ -54,24 +41,23 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract<
   }
 
   protected async deploy(): Promise<EnsureExistsUsingPublicCreate2ReturnType> {
-    const { address: aaveFlTakerAddr } = await this.deployer.ensureExists({
-      abi: aaveFlTakerAbi,
-      bytecode: AaveFLTaker_bytecode,
-      // constructor(address _owner, address _aavePool)
-      args: [this.owner, this.#aavePool],
-    });
+    // constructor(address _owner, address _aavePool)
+    const { address: aaveFlTakerAddr } = await this.ensureExists(AaveFLTaker, [
+      this.owner,
+      this.#aavePool,
+    ]);
     this.logger.debug(`AaveFLTaker address: ${aaveFlTakerAddr}`);
 
-    const liquidator = await this.deployer.ensureExists({
-      abi: this.artifact.abi,
-      bytecode: this.artifact.bytecode,
-      // constructor(address _owner, address _aavePool, address _aaveFLTaker)
-      args: [this.owner, this.#aavePool, aaveFlTakerAddr],
-    });
+    // constructor(address _owner, address _aavePool, address _aaveFLTaker)
+    const liquidator = await this.ensureExists(this.artifact, [
+      this.owner,
+      this.#aavePool,
+      aaveFlTakerAddr,
+    ]);
 
     const isAllowed = await this.client.pub.readContract({
       address: aaveFlTakerAddr,
-      abi: aaveFlTakerAbi,
+      abi: AaveFLTaker.abi,
       functionName: "allowedFLReceiver",
       args: [liquidator.address],
     });
@@ -80,7 +66,7 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract<
     if (!isAllowed) {
       const receipt = await this.client.simulateAndWrite({
         address: aaveFlTakerAddr,
-        abi: aaveFlTakerAbi,
+        abi: AaveFLTaker.abi,
         functionName: "setAllowedFLReceiver",
         args: [liquidator.address, true],
       });

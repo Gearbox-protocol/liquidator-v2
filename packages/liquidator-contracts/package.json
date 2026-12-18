@@ -23,6 +23,10 @@
     "./bytecode": {
       "types": "./dist/bytecode/index.d.ts",
       "default": "./dist/bytecode/index.js"
+    },
+    "./artifacts": {
+      "types": "./dist/artifacts/index.d.ts",
+      "default": "./dist/artifacts/index.js"
     }
   },
   "files": [

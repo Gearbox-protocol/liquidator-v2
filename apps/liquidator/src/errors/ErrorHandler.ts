@@ -32,6 +32,7 @@ import { getOptimisticError } from "./getOptimisticError.js";
 import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 import { traceFileName } from "./traceFileName.js";
+import { traceLabels } from "./traceLabels.js";
 
 export interface ExplainOptions {
   saveTrace?: boolean;
@@ -298,11 +299,10 @@ export class ErrorHandler {
     creditAccount?: Address,
   ): Promise<string | undefined> {
     try {
-      const labels: Array<[Address, string]> = this.sdk.addressLabels();
-      if (creditAccount) {
-        labels.push([creditAccount, "Credit Account"]);
-      }
-      return await castHome.writeTracingConfig(traceId, labels);
+      return await castHome.writeTracingConfig(
+        traceId,
+        traceLabels(this.sdk, creditAccount),
+      );
     } catch (e) {
       this.log.warn(`failed to write cast tracing config: ${e}`);
       return undefined;

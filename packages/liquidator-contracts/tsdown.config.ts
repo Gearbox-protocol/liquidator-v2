@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     "abi/index": "src/abi/index.ts",
     "bytecode/index": "src/bytecode/index.ts",
+    "artifacts/index": "src/artifacts/index.ts",
   },
   outDir: "dist",
   format: ["esm"],

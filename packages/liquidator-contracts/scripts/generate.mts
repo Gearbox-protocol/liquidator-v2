@@ -12,6 +12,10 @@
  * Usage:
  *   pnpm --filter @gearbox-protocol/liquidator-contracts generate -- --branch <branch>
  *   pnpm --filter @gearbox-protocol/liquidator-contracts generate -- --source-dir <path>
+ *   pnpm --filter @gearbox-protocol/liquidator-contracts generate -- --artifacts-only
+ *
+ * `--artifacts-only` regenerates `src/artifacts` from the committed abi and
+ * bytecode files, without compiling router-v3.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -108,13 +112,58 @@ function generateBytecode(routerDir: string): void {
   console.log(`Wrote ${out}`);
 }
 
-function generateFrom(routerDir: string): void {
-  run("pnpm", ["exec", "wagmi", "generate"], packageDir, {
-    ROUTER_V3_DIR: routerDir,
-  });
+function exportedNames(file: string, pattern: RegExp): string[] {
+  const source = readFileSync(join(packageDir, "src", file), "utf-8");
+  return Array.from(source.matchAll(pattern), m => m[1]);
+}
 
-  generateBytecode(routerDir);
+/**
+ * Pairs each contract's abi and bytecode exports from the two generated files,
+ * so that it does not need a router-v3 checkout.
+ * wagmi changes the casing of abi names (`AaveFLTaker` -> `aaveFlTakerAbi`),
+ * so they are matched case-insensitively.
+ */
+function generateArtifacts(): void {
+  const abis = exportedNames(
+    join("abi", "abi.generated.ts"),
+    /^export const (\w+Abi) =/gm,
+  );
+  const bytecodes = new Set(
+    exportedNames(
+      join("bytecode", "bytecode.generated.ts"),
+      /^export const (\w+_bytecode)\b/gm,
+    ),
+  );
 
+  const abiImports: string[] = [];
+  const bytecodeImports: string[] = [];
+  const entries: string[] = [];
+  for (const name of BYTECODE_CONTRACTS) {
+    const abi = abis.find(a => a.toLowerCase() === `${name}abi`.toLowerCase());
+    const bytecode = `${name}_bytecode`;
+    if (!abi || !bytecodes.has(bytecode)) {
+      console.warn(`Skipping ${name}: abi or bytecode export not found`);
+      continue;
+    }
+    abiImports.push(abi);
+    bytecodeImports.push(bytecode);
+    entries.push(
+      `export const ${name} = {\n  contractType: "${name}",\n  abi: ${abi},\n  bytecode: ${bytecode},\n} as const;`,
+    );
+  }
+
+  const source = [
+    `import { ${abiImports.join(", ")} } from "../abi/abi.generated";`,
+    `import { ${bytecodeImports.join(", ")} } from "../bytecode/bytecode.generated";`,
+    "",
+    entries.join("\n\n"),
+  ].join("\n");
+  const out = join(packageDir, "src", "artifacts", "artifacts.generated.ts");
+  writeFileSync(out, `${source}\n`, "utf-8");
+  console.log(`Wrote ${out}`);
+}
+
+function formatGenerated(files: string[]): void {
   run(
     "pnpm",
     [
@@ -122,11 +171,27 @@ function generateFrom(routerDir: string): void {
       "biome",
       "check",
       "--write",
-      "packages/liquidator-contracts/src/abi/abi.generated.ts",
-      "packages/liquidator-contracts/src/bytecode/bytecode.generated.ts",
+      ...files.map(f => `packages/liquidator-contracts/src/${f}`),
     ],
     repoRoot,
   );
+}
+
+const ARTIFACTS_FILE = "artifacts/artifacts.generated.ts";
+
+function generateFrom(routerDir: string): void {
+  run("pnpm", ["exec", "wagmi", "generate"], packageDir, {
+    ROUTER_V3_DIR: routerDir,
+  });
+
+  generateBytecode(routerDir);
+  generateArtifacts();
+
+  formatGenerated([
+    "abi/abi.generated.ts",
+    "bytecode/bytecode.generated.ts",
+    ARTIFACTS_FILE,
+  ]);
 }
 
 function cloneRouter(ref: string): string {
@@ -151,7 +216,11 @@ function cloneRouter(ref: string): string {
 
 function main(): void {
   const {
-    values: { branch, "source-dir": sourceDir },
+    values: {
+      branch,
+      "source-dir": sourceDir,
+      "artifacts-only": artifactsOnly,
+    },
   } = parseArgs({
     // Depending on how the script is invoked, package managers may forward a
     // literal `--` separator; drop it so `--branch` is parsed as an option.
@@ -159,8 +228,15 @@ function main(): void {
     options: {
       branch: { type: "string", default: "main" },
       "source-dir": { type: "string" },
+      "artifacts-only": { type: "boolean", default: false },
     },
   });
+
+  if (artifactsOnly) {
+    generateArtifacts();
+    formatGenerated([ARTIFACTS_FILE]);
+    return;
+  }
 
   if (sourceDir) {
     const routerDir = resolve(process.cwd(), sourceDir);
