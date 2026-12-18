@@ -1,7 +1,4 @@
-import type {
-  IDedupableNotification,
-  INotification,
-} from "@gearbox-protocol/cli-utils";
+import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
   etherscanUrl,
   type OnchainSDK,
@@ -21,25 +18,13 @@ export interface ContractFailedRegistrations {
 
 export class RegistrationFailedNotification
   extends SDKConstruct
-  implements INotification
+  implements IDedupableNotification
 {
   readonly #failures: ContractFailedRegistrations[];
 
   constructor(sdk: OnchainSDK, failures: ContractFailedRegistrations[]) {
     super(sdk);
     this.#failures = failures;
-  }
-
-  public messageFor(
-    recipient?: Address,
-  ): string | IDedupableNotification | undefined {
-    if (recipient) {
-      return undefined;
-    }
-    return {
-      plain: this.#plain,
-      md: this.#markdown,
-    };
   }
 
   get #header(): string {
@@ -51,7 +36,7 @@ export class RegistrationFailedNotification
     return `[${this.networkType}] failed to register ${count} ${noun} in liquidator contracts, see logs`;
   }
 
-  get #plain(): string {
+  public get plain(): string {
     const lines = [this.#header];
     for (const { name, address, creditManagers } of this.#failures) {
       lines.push(`${name} (${address}):`);
@@ -63,7 +48,7 @@ export class RegistrationFailedNotification
     return lines.join("\n");
   }
 
-  get #markdown(): Markdown {
+  public get md(): Markdown {
     const lines: Markdown[] = [md`${this.#header}`];
     for (const { name, address, creditManagers } of this.#failures) {
       lines.push(md`${name} (${this.#link(address)}):`);

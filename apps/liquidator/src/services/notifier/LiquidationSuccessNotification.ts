@@ -1,20 +1,17 @@
-import type {
-  IDedupableNotification,
-  INotification,
-} from "@gearbox-protocol/cli-utils";
+import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import type {
   CreditAccountData,
   OnchainSDK,
 } from "@gearbox-protocol/sdk/onchain";
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
-import type { Address, TransactionReceipt } from "viem";
+import type { TransactionReceipt } from "viem";
 import AccountNotification from "./AccountNotification.js";
 import joinCalls from "./joinCalls.js";
 import prettyReceipt from "./prettyReceipt.js";
 
 export class LiquidationSuccessNotification
   extends AccountNotification
-  implements INotification
+  implements IDedupableNotification
 {
   #callsHuman: string[];
   #strategyAdverb: string;
@@ -31,20 +28,11 @@ export class LiquidationSuccessNotification
     this.#callsHuman = callsHuman;
   }
 
-  public messageFor(
-    recipient?: Address,
-  ): string | IDedupableNotification | undefined {
-    if (!this.forMarketConfigurator(recipient)) {
-      return undefined;
-    }
-    return {
-      dedupeKey: `success-${this.ca.creditAccount.toLowerCase()}`,
-      plain: this.#plain,
-      md: this.#markdown,
-    };
+  public get dedupeKey(): string {
+    return `success-${this.ca.creditAccount.toLowerCase()}`;
   }
 
-  get #plain(): string {
+  public get plain(): string {
     if (this.receipt?.status === "success") {
       return `✅ [${this.networkType}] account ${this.caPlain} in credit manager ${this.cmPlain} was ${this.#strategyAdverb} liquidated      
 Tx receipt: ${prettyReceipt.plain(this)}
@@ -59,7 +47,7 @@ Path used:
 ${joinCalls.plain(this.#callsHuman)}`;
   }
 
-  get #markdown(): Markdown {
+  public get md(): Markdown {
     if (this.receipt?.status === "success") {
       return md`✅ [${this.networkType}] account ${this.caMd} in credit manager ${this.cmMd} was ${this.#strategyAdverb} liquidated
 Tx receipt: ${prettyReceipt.md(this)}
