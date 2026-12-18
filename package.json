@@ -18,10 +18,10 @@
     "lint:docker": "hadolint Dockerfile && docker build --check ."
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.11",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
-    "@gearbox-protocol/biome-config": "^1.1.12",
+    "@gearbox-protocol/biome-config": "^1.1.13",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0"
   },
