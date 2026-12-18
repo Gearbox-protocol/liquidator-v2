@@ -598,4 +598,6 @@ export interface OptimisticEndRecord {
  * One line of the NDJSON track file `<track id>.ndjson`
  */
 export type OptimisticRecord<N extends Numberish = Numberish> =
-  OptimisticStartRecord<N> | OptimisticResultRecord<N> | OptimisticEndRecord;
+  | OptimisticStartRecord<N>
+  | OptimisticResultRecord<N>
+  | OptimisticEndRecord;
