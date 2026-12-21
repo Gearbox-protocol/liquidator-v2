@@ -48,6 +48,13 @@ type TrackOutcome = Pick<TrackResult, keyof TrackFile | "error">;
  */
 const UNDERLYING_FUND_AMOUNT = "1000000000";
 
+/**
+ * Gas limit of setup transactions sent from impersonated accounts.
+ * Without it anvil estimates gas and fails with a misleading
+ * "insufficient funds" error.
+ */
+const OPTIMISTIC_TX_GAS = 30_000_000n;
+
 export default class Track implements ITrack {
   @DI.Inject(DI.Config)
   public readonly config!: Config;
@@ -254,9 +261,13 @@ export default class Track implements ITrack {
           continue;
         }
         if (opts.zeroLT) {
-          await setLTZero(this.anvil, cm.state, this.logger);
+          await setLTZero(this.anvil, cm.state, this.logger, {
+            gas: OPTIMISTIC_TX_GAS,
+          });
         } else if (opts.lts) {
-          await setLTs(this.anvil, cm.state, opts.lts);
+          await setLTs(this.anvil, cm.state, opts.lts, this.logger, {
+            gas: OPTIMISTIC_TX_GAS,
+          });
         }
       }
     }
@@ -348,6 +359,7 @@ export default class Track implements ITrack {
           sdk: this.sdk,
           investor,
           midasAdmin,
+          gas: OPTIMISTIC_TX_GAS,
           logger: this.logger,
         });
       for (const { target, error } of failed) {
@@ -377,7 +389,9 @@ export default class Track implements ITrack {
     }
     const addresses = this.#liquidatorAddresses();
     for (const token of underlyings) {
-      const minter = createMinter(this.sdk, this.anvil, token);
+      const minter = createMinter(this.sdk, this.anvil, token, {
+        gas: OPTIMISTIC_TX_GAS,
+      });
       const amount = parseUnits(
         UNDERLYING_FUND_AMOUNT,
         this.sdk.tokensMeta.decimals(token),
@@ -399,6 +413,7 @@ export default class Track implements ITrack {
       functionName: "minter",
     });
     await this.anvil.impersonateAccount({ address: minter });
+    await this.anvil.setBalance({ address: minter, value: parseEther("100") });
     const hash = await this.anvil.writeContract({
       chain: this.anvil.chain,
       account: minter,
@@ -406,6 +421,7 @@ export default class Track implements ITrack {
       abi: iDegenNFTV2Abi,
       functionName: "mint",
       args: [recipient, 10n],
+      gas: OPTIMISTIC_TX_GAS,
     });
     await this.anvil.waitForTransactionReceipt({ hash });
     this.logger.debug(`minted degen nft to borrower ${recipient}, tx: ${hash}`);
