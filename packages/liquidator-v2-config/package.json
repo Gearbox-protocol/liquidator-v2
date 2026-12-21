@@ -31,9 +31,9 @@
     "@gearbox-protocol/sdk": ">=18"
   },
   "devDependencies": {
-    "@gearbox-protocol/sdk": "18.9.0",
+    "@gearbox-protocol/sdk": "18.9.1",
     "tsdown": "^0.23.10",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
