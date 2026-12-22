@@ -3,7 +3,7 @@
 # Keep this tag in step with `packageManager` in package.json.
 FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12.30.1@sha256:3124aecab7198bf53e203bad0cb9bb21e07840bffaad6482737bc7ec28c4a448 AS pnpm
 
-FROM ghcr.io/foundry-rs/foundry:v1.10.1@sha256:477ed6a2574fcec250633915433201994a92dc7476697cda02adf684d9b42092 AS foundry
+FROM ghcr.io/foundry-rs/foundry:v1.11.0@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610 AS foundry
 
 # The Node major of this image, its target-platform twin below and both
 # distroless images should match .nvmrc.
@@ -40,7 +40,7 @@ FROM deps AS build
 RUN pnpm -r build
 
 # ---- liquidator: final image ----
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9 AS liquidator
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661 AS liquidator
 ARG PACKAGE_VERSION
 ENV PACKAGE_VERSION=${PACKAGE_VERSION:-dev}
 LABEL org.opencontainers.image.version="${PACKAGE_VERSION}"
@@ -60,7 +60,7 @@ ENV PATH="/app:${PATH}"
 ENTRYPOINT ["/nodejs/bin/node", "--enable-source-maps", "/app/index.mjs"]
 
 # ---- optimist: final image ----
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9 AS optimist
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661 AS optimist
 ARG OPTIMIST_VERSION
 ARG OPTIMIST_TAG
 ENV NODE_ENV=production
