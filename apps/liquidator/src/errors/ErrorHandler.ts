@@ -5,34 +5,33 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { finished } from "node:stream/promises";
-import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
+import { causeChain } from "@gearbox-protocol/cli-utils";
 import * as liquidatorAbis from "@gearbox-protocol/liquidator-contracts/abi";
 import type {
   CommonSchema,
-  OptimisticError,
+  LiquidationFailure,
   RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
   AddressMap,
-  json_stringify,
   type OnchainSDK,
   SimulationError,
 } from "@gearbox-protocol/sdk/onchain";
 import {
   type Abi,
   type Address,
-  BaseError,
   ContractFunctionExecutionError,
-  ContractFunctionRevertedError,
   encodeFunctionData,
   erc20Abi,
+  type Hex,
 } from "viem";
 import { DI } from "../di.js";
 import { type ILogger, Logger } from "../log/index.js";
 import { errorAbis } from "./abis.js";
 import { CastHome } from "./CastHome.js";
-import { getOptimisticError } from "./getOptimisticError.js";
+import { getLiquidationFailure } from "./getLiquidationFailure.js";
 import { getRevertedCalls } from "./getRevertedCalls.js";
+import { getTransactionHash } from "./getTransactionHash.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 import { traceFileName } from "./traceFileName.js";
 import { traceLabels } from "./traceLabels.js";
@@ -45,15 +44,16 @@ export interface ExplainOptions {
   creditAccount?: Address;
 }
 
-export interface ExplainedError {
-  errorJson?: string;
-  shortMessage: string;
-  longMessage: string;
+/**
+ * A failed liquidation attempt, explained. Only `failure` is serialized
+ */
+export interface ExplainedLiquidation {
+  failure: LiquidationFailure;
+  /** Name of the trace file saved for the failure */
   traceFile?: string;
-  error: OptimisticError;
+  /** Transaction the failed attempt submitted, which may have reverted or may still be pending */
+  txHash?: Hex;
 }
-
-type ExplainedText = Omit<ExplainedError, "error">;
 
 @DI.Injectable(DI.ErrorHandler)
 export class ErrorHandler {
@@ -81,24 +81,33 @@ export class ErrorHandler {
    */
   #errorAbi?: Abi;
 
+  /**
+   * Classifies a failed liquidation attempt and, when asked, saves its trace and reads the reverted calls from it.
+   * The message of the failure is the error's own
+   */
   public async explain(
     error: unknown,
     opts: ExplainOptions = {},
-  ): Promise<ExplainedError> {
-    let text: ExplainedText;
-    try {
-      text = await this.#explain(error, opts);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      text = { shortMessage: message, longMessage: message };
+  ): Promise<ExplainedLiquidation> {
+    let traceFile: string | undefined;
+    if (opts.saveTrace) {
+      try {
+        traceFile = await this.#saveErrorTrace(
+          causeChain(error),
+          opts.creditAccount,
+        );
+      } catch (e) {
+        this.log.warn(`failed to save trace: ${e}`);
+      }
     }
     const labels = this.#getAddressLabels(opts.creditAccount);
-    const tracedReverts = text.traceFile
-      ? await this.#readRevertedCalls(text.traceFile, labels)
+    const tracedReverts = traceFile
+      ? await this.#readRevertedCalls(traceFile, labels)
       : undefined;
     return {
-      ...text,
-      error: getOptimisticError(error, { labels, tracedReverts }),
+      failure: getLiquidationFailure(error, { labels, tracedReverts }),
+      traceFile,
+      txHash: getTransactionHash(error),
     };
   }
 
@@ -151,40 +160,6 @@ export class ErrorHandler {
       .flat()
       .filter(item => item.type === "error");
     return this.#errorAbi;
-  }
-
-  async #explain(error: unknown, opts: ExplainOptions): Promise<ExplainedText> {
-    if (!(error instanceof Error)) {
-      const longMessage = `${error}`;
-      const shortMessage = longMessage.split("\n")[0].slice(0, 128);
-      return { longMessage, shortMessage };
-    }
-    const chain = causeChain(error);
-    let traceFile: string | undefined;
-    if (opts.saveTrace) {
-      try {
-        traceFile = await this.#saveErrorTrace(chain, opts.creditAccount);
-      } catch {}
-    }
-    const shortMessages: string[] = [];
-    for (const e of chain) {
-      if (e instanceof LiquidatorError) {
-        // already explains its causes
-        shortMessages.push(e.message);
-        break;
-      }
-      if (e instanceof Error) {
-        shortMessages.push(
-          e instanceof BaseError ? e.shortMessage : e.message.split("\n")[0],
-        );
-      }
-    }
-    const revertData = formatRevertData(chain);
-    return {
-      traceFile,
-      shortMessage: `${error.name}${revertData}: ${shortMessages.join(": ")}`,
-      longMessage: `${error.name}${revertData}: ${error.message}`,
-    };
   }
 
   public async saveTransactionTrace(hash: string): Promise<string | undefined> {
@@ -392,42 +367,6 @@ export class ErrorHandler {
     }
     return exitCode;
   }
-}
-
-/**
- * Prefer the decoded custom error from {@link ContractFunctionRevertedError}.
- * The deepest cause is often an RPC error whose `data` is the raw revert hex —
- * that hides names already decoded higher in the chain (e.g. SafeTransferFailed).
- */
-function formatRevertData(chain: unknown[]): string {
-  const reverted = chain.find(e => e instanceof ContractFunctionRevertedError);
-  if (reverted) {
-    if (reverted.data?.errorName) {
-      return ` (revert: ${reverted.data.errorName})`;
-    }
-    if (reverted.raw) {
-      return ` (revert: ${reverted.raw})`;
-    }
-  }
-
-  const lowLevelError = chain.at(-1);
-  if (typeof lowLevelError !== "object" || lowLevelError === null) {
-    return "";
-  }
-  if ("data" in lowLevelError) {
-    if (
-      lowLevelError.data &&
-      typeof lowLevelError.data === "object" &&
-      "errorName" in lowLevelError.data
-    ) {
-      return ` (revert: ${lowLevelError.data.errorName})`;
-    }
-    return ` (revert: ${json_stringify(lowLevelError.data, 0)})`;
-  }
-  if ("raw" in lowLevelError) {
-    return ` (revert: ${lowLevelError.raw})`;
-  }
-  return "";
 }
 
 function shellQuote(arg: string): string {

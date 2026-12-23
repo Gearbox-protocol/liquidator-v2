@@ -3,24 +3,9 @@ import type {
   PriceUpdate,
   RawTx,
 } from "@gearbox-protocol/sdk/onchain";
-import type { Address, Hex } from "viem";
+import type { Address } from "viem";
 
 export type Numberish = number | string | bigint;
-
-/**
- * Step of an optimistic liquidation, in the order the liquidator runs them
- */
-export type LiquidationStep =
-  /** Creating the conditions that make the account liquidatable on the fork */
-  | "make-liquidatable"
-  /** Gathering what the liquidation needs: route, amounts, price updates */
-  | "preview"
-  /** Writes the liquidation depends on, e.g. approvals */
-  | "prepare"
-  /** Simulating the liquidation call */
-  | "simulate"
-  /** Sending the transaction and reading the account after it */
-  | "send";
 
 /**
  * Why a liquidator chose not to attempt an account
@@ -54,13 +39,22 @@ export type SkipReason =
   | "not-liquidatable-via-stablecoins";
 
 /**
+ * Something that went wrong, as it is serialized
+ */
+export interface Failure {
+  /**
+   * One line that names the failed operation and its cause, without URLs, request bodies or hashes,
+   * e.g. `Preparing for liquidation: Failed to approve USDC: transaction reverted`
+   */
+  message: string;
+}
+
+/**
  * The liquidator chose not to attempt the account. Not an error of the liquidator
  */
-export interface OptimisticSkippedError {
+export interface SkippedFailure extends Failure {
   code: "skipped";
   reason: SkipReason;
-  /** Human-readable detail, e.g. `liquidator has 10 USDC, needs 1,200 USDC` */
-  message: string;
 }
 
 /**
@@ -88,58 +82,30 @@ export interface RevertedCall {
 }
 
 /**
- * A call or a simulation reverted, and the revert data could be read
+ * A call or a simulation reverted (`reverted`), or a transaction was mined and reverted (`tx-reverted`)
  */
-export interface OptimisticRevertedError {
-  code: "reverted";
-  /** Step that was running. Absent when the liquidator could not tell */
-  step?: LiquidationStep;
+export interface RevertFailure extends Failure {
+  code: "reverted" | "tx-reverted";
   /**
    * Calls on the path of the revert, outermost first: the last one is where the revert originated.
-   * Read from the trace file; a single top-level call when there is no trace
-   */
-  reverts: RevertedCall[];
-}
-
-/**
- * The liquidation transaction was mined and reverted. A receipt carries no reason;
- * the trace file of the result has it
- */
-export interface OptimisticTxRevertedError {
-  code: "tx-reverted";
-  txHash: Hex;
-  /**
-   * Calls on the path of the revert, outermost first, read from the trace of the transaction.
-   * Absent when it could not be read
+   * Read from the trace file; the top-level call viem decoded when there is no trace.
+   * Absent when a mined transaction could not be traced
    */
   reverts?: RevertedCall[];
 }
 
 /**
- * Anything else: an RPC failure, a router that found no path, a bug
+ * A transaction was submitted, but its receipt did not arrive in time (`receipt-timeout`),
+ * or anything else: an RPC failure, a router that found no path, a bug (`other`)
  */
-export interface OptimisticOtherError {
-  code: "other";
-  /** Step that was running. Absent when the liquidator could not tell */
-  step?: LiquidationStep;
-  /** `name` of the outermost error, e.g. `HttpRequestError` */
-  name: string;
-  /**
-   * First line of the outermost error's message, followed by the `name` and the first line
-   * of its direct cause when it has one: `cant preview full liquidation: HttpRequestError: HTTP request failed`.
-   * At most 200 characters
-   */
-  message: string;
+export interface OtherFailure extends Failure {
+  code: "receipt-timeout" | "other";
 }
 
 /**
  * Why an optimistic liquidation did not liquidate the account
  */
-export type OptimisticError =
-  | OptimisticSkippedError
-  | OptimisticRevertedError
-  | OptimisticTxRevertedError
-  | OptimisticOtherError;
+export type LiquidationFailure = SkippedFailure | RevertFailure | OtherFailure;
 
 /**
  * Discriminator for the liquidation strategy that produced an {@link OptimisticResult}.
@@ -518,7 +484,7 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
   /**
    * Why the account was not liquidated. Absent when the liquidation succeeded
    */
-  error?: OptimisticError;
+  failure?: LiquidationFailure;
   /**
    * In case of error, name of the cast json trace file: `<credit account>_<suffix>.json`, where suffix is
    * `TRACE_FILE_SUFFIX` (the track id in optimist) or random

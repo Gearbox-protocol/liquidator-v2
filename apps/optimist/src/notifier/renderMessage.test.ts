@@ -40,7 +40,11 @@ const REPORT = executionReport(STATE, {
 });
 
 const FAILURES: TrackFailure[] = [
-  { trackId: "full", reason: "SafeTransferFailed in liquidateCreditAccount" },
+  {
+    trackId: "full",
+    reason: "Simulating liquidation: SafeTransferFailed",
+    origin: "USDC.transfer: paused",
+  },
   { trackId: "partial", reason: "not attempted" },
 ];
 

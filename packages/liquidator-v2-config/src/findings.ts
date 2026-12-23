@@ -1,18 +1,18 @@
 import type { Address } from "viem";
 
+import type { FailureReason } from "./failureReason.js";
 import type { TrackRole } from "./report.js";
 
 /**
- * One line under an account: a liquidator that could not liquidate it, and why
+ * One line under an account: a liquidator that could not liquidate it, and why.
+ * `reason` is the result's `failure` as `failureReason` splits it, or `not attempted`, or `not discovered`
  */
-export interface TrackFailure {
+export interface TrackFailure extends FailureReason {
   /**
    * Id of the track, as in `report.tracks`. Absent when the reason is about every liquidator
    * of the role, e.g. none of them has a strategy for the account
    */
   trackId?: string;
-  /** One line built by `formatOptimisticError` from the result's `error`, or `not attempted`, or `not discovered` */
-  reason: string;
 }
 
 interface FindingBase {

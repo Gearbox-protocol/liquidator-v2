@@ -3,9 +3,9 @@ import type {
   ExecutionReport,
   Finding,
   LiquidationDiscountFinding,
+  LiquidationFailure,
   MarketCheckResult,
   MissingPermissionsFinding,
-  OptimisticError,
   OptimisticResult,
   TrackReport,
   TrackRole,
@@ -72,7 +72,7 @@ interface TrackDefinition {
 interface RealFailure {
   tracks: string[];
   accounts: Address[];
-  error: OptimisticError;
+  failure: LiquidationFailure;
 }
 
 type MarketState = TypedSDKState["markets"][number];
@@ -195,147 +195,225 @@ const WHITELIST: WhitelistEntry[] = [
   },
 ];
 
-const PAUSED: OptimisticError = {
+const PAUSED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: Pausable: paused",
   reverts: [
-    { revert: "Pausable: paused", functionName: "liquidateCreditAccount" },
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "Pausable: paused",
+    },
   ],
 };
-const ZERO_OPTIMAL: OptimisticError = {
+const ZERO_OPTIMAL: LiquidationFailure = {
   code: "skipped",
   reason: "zero-optimal-amount",
   message:
-    "optimal liquidation amount is zero, account is either healthy enough or its debt is below min debt",
+    "Partial liquidation preview: optimal liquidation amount is zero, account is either healthy enough or its debt is below min debt",
 };
-const LIQUIDATED_MORE: OptimisticError = {
+const LIQUIDATED_MORE: LiquidationFailure = {
   code: "reverted",
-  step: "preview",
+  message:
+    "Partial liquidation preview: previewPartialLiquidation reverted: LiquidatedMoreThanNeededException",
   reverts: [
     {
-      revert: "LiquidatedMoreThanNeededException",
+      label: "Gearbox::PartialLiquidator",
       functionName: "previewPartialLiquidation",
+      revert: "LiquidatedMoreThanNeededException",
+    },
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "partiallyLiquidateCreditAccount",
+      revert: "LiquidatedMoreThanNeededException",
     },
   ],
 };
-const NO_RESERVE: OptimisticError = {
+const NO_RESERVE: LiquidationFailure = {
   code: "skipped",
   reason: "no-reserve-price-feed",
-  message: "account has tokens without reserve price feeds",
+  message:
+    "Setting up liquidation: account has tokens without reserve price feeds",
 };
-const NOT_PARTIALLY_LIQUIDATABLE: OptimisticError = {
+const NOT_PARTIALLY_LIQUIDATABLE: LiquidationFailure = {
   code: "skipped",
   reason: "not-partially-liquidatable",
-  message: "account cannot be partially liquidated",
+  message:
+    "Partial wallet liquidation preview: account cannot be partially liquidated",
 };
 const NO_EDGE_MESSAGE =
   "no optimal edge found for token. The swapped amount may be too small to yield a positive output";
-const NO_EDGE_PREVIEW: OptimisticError = {
+const NO_EDGE_PREVIEW: LiquidationFailure = {
   code: "reverted",
-  step: "preview",
-  reverts: [{ revert: NO_EDGE_MESSAGE }],
-};
-const NO_EDGE_PARTIAL: OptimisticError = {
-  code: "reverted",
-  step: "preview",
-  reverts: [
-    { revert: NO_EDGE_MESSAGE, functionName: "previewPartialLiquidation" },
-  ],
-};
-const INSUFFICIENT_REMAINING: OptimisticError = {
-  code: "reverted",
-  step: "simulate",
+  message: `Full liquidation preview: findBestClosePath reverted: ${NO_EDGE_MESSAGE}`,
   reverts: [
     {
-      revert: "InsufficientRemainingFundsException",
-      functionName: "liquidateCreditAccount",
+      label: "Gearbox::RouterV3",
+      functionName: "findBestClosePath",
+      revert: `${NO_EDGE_MESSAGE}`,
     },
   ],
 };
-const SAFE_TRANSFER: OptimisticError = {
+const NO_EDGE_PARTIAL: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
-  reverts: [
-    { revert: "SafeTransferFailed", functionName: "liquidateCreditAccount" },
-  ],
-};
-const CUSTODIAN: OptimisticError = {
-  code: "reverted",
-  step: "preview",
+  message: `Partial liquidation preview: previewPartialLiquidation reverted: ${NO_EDGE_MESSAGE}`,
   reverts: [
     {
-      revert: "Insufficient USDC in custodian to cover flash loan principal",
+      label: "Gearbox::PartialLiquidator",
       functionName: "previewPartialLiquidation",
+      revert: `${NO_EDGE_MESSAGE}`,
+    },
+    {
+      label: "Gearbox::RouterV3",
+      functionName: "routeOneToOneDiff",
+      revert: `${NO_EDGE_MESSAGE}`,
     },
   ],
 };
-const MV_LIMIT: OptimisticError = {
+const INSUFFICIENT_REMAINING: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
-  reverts: [
-    { revert: "MV: exceed limit", functionName: "liquidateCreditAccount" },
-  ],
-};
-const MV_LIMIT_PARTIAL: OptimisticError = {
-  code: "reverted",
-  step: "preview",
-  reverts: [
-    { revert: "MV: exceed limit", functionName: "previewPartialLiquidation" },
-  ],
-};
-const SELECTOR: OptimisticError = {
-  code: "reverted",
-  step: "simulate",
-  reverts: [{ revert: "0x8d5d5f3e" }],
-};
-const TX_REVERTED: OptimisticError = {
-  code: "tx-reverted",
-  txHash: `0x${"7b".repeat(32)}`,
-};
-const OTHER_LONG: OptimisticError = {
-  code: "other",
-  step: "preview",
-  name: "BaseError",
   message:
-    'cant preview full liquidation: HttpRequestError: HTTP request failed. Status: 429 URL: https://rpc.ankr.com/eth Request body: {"method":"eth_call","params":[{"to":"0x6FF7C7e338afC2804E81541520'.slice(
-      0,
-      200,
-    ),
+    "Simulating liquidation: liquidateCreditAccount reverted: InsufficientRemainingFundsException",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "InsufficientRemainingFundsException",
+    },
+  ],
 };
-const LOSS_REFUSED: OptimisticError = {
+const SAFE_TRANSFER: LiquidationFailure = {
+  code: "reverted",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: SafeTransferFailed",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "SafeTransferFailed",
+    },
+    {
+      label: "Token::USDC",
+      functionName: "transferFrom",
+      revert: "ERC20: transfer amount exceeds balance",
+    },
+  ],
+};
+const CUSTODIAN: LiquidationFailure = {
+  code: "reverted",
+  message:
+    "Partial liquidation preview: previewPartialLiquidation reverted: Insufficient USDC in custodian to cover flash loan principal",
+  reverts: [
+    {
+      label: "Gearbox::PartialLiquidator",
+      functionName: "previewPartialLiquidation",
+      revert: "Insufficient USDC in custodian to cover flash loan principal",
+    },
+  ],
+};
+const MV_LIMIT: LiquidationFailure = {
+  code: "reverted",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: MV: exceed limit",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "MV: exceed limit",
+    },
+    {
+      label: "Gearbox::MidasRedemptionVault",
+      functionName: "redeemInstant",
+      revert: "MV: exceed limit",
+    },
+  ],
+};
+const MV_LIMIT_PARTIAL: LiquidationFailure = {
+  code: "reverted",
+  message:
+    "Partial liquidation preview: previewPartialLiquidation reverted: MV: exceed limit",
+  reverts: [
+    {
+      label: "Gearbox::PartialLiquidator",
+      functionName: "previewPartialLiquidation",
+      revert: "MV: exceed limit",
+    },
+    {
+      label: "Gearbox::MidasRedemptionVault",
+      functionName: "redeemInstant",
+      revert: "MV: exceed limit",
+    },
+  ],
+};
+const SELECTOR: LiquidationFailure = {
+  code: "reverted",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: 0x8d5d5f3e",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "0x8d5d5f3e",
+    },
+  ],
+};
+const TX_REVERTED: LiquidationFailure = {
+  code: "tx-reverted",
+  message: "Executing liquidation: transaction reverted",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "SafeTransferFailed",
+    },
+    { label: "Token::USDC", functionName: "transfer", revert: "paused" },
+  ],
+};
+const OTHER_LONG: LiquidationFailure = {
+  code: "other",
+  message:
+    'Full liquidation preview: HTTP request failed with status 429: {"jsonrpc":"2.0","id":1,"error":{"code":429,"message":"Your app has exceeded its compute units per second capacity. If you have retries enabled, you can safely ignore this message"}}',
+};
+const LOSS_REFUSED: LiquidationFailure = {
   code: "skipped",
   reason: "not-liquidatable-with-loss",
-  message: "loss policy does not allow the liquidation",
+  message:
+    "Simulating liquidation: credit account is not liquidatable with loss",
 };
 
 const REAL_FAILURES: RealFailure[] = [
-  { tracks: [...FULL_TRACKS, "wallet_full"], accounts: TULIPA, error: PAUSED },
+  {
+    tracks: [...FULL_TRACKS, "wallet_full"],
+    accounts: TULIPA,
+    failure: PAUSED,
+  },
   {
     tracks: [...PARTIAL_TRACKS, "wallet_partial"],
     accounts: TULIPA,
-    error: ZERO_OPTIMAL,
+    failure: ZERO_OPTIMAL,
   },
   {
     tracks: ["deleverage"],
     accounts: TIER_DELEVERAGE,
-    error: LIQUIDATED_MORE,
+    failure: LIQUIDATED_MORE,
   },
   {
     tracks: [...PARTIAL_TRACKS, "wallet_partial"],
     accounts: [NO_RESERVE_FEED],
-    error: NO_RESERVE,
+    failure: NO_RESERVE,
   },
   {
     tracks: ["wallet_partial"],
     accounts: [NOT_PARTIALLY],
-    error: NOT_PARTIALLY_LIQUIDATABLE,
+    failure: NOT_PARTIALLY_LIQUIDATABLE,
   },
-  { tracks: FULL_TRACKS, accounts: [SAVETH], error: NO_EDGE_PREVIEW },
-  { tracks: PARTIAL_TRACKS, accounts: [SAVETH], error: NO_EDGE_PARTIAL },
-  { tracks: ["full"], accounts: MGLOBAL, error: INSUFFICIENT_REMAINING },
-  { tracks: ["loss_policy"], accounts: MGLOBAL, error: SAFE_TRANSFER },
-  { tracks: PARTIAL_TRACKS, accounts: MGLOBAL, error: CUSTODIAN },
-  { tracks: FULL_TRACKS, accounts: MF_ONE, error: MV_LIMIT },
+  { tracks: FULL_TRACKS, accounts: [SAVETH], failure: NO_EDGE_PREVIEW },
+  { tracks: PARTIAL_TRACKS, accounts: [SAVETH], failure: NO_EDGE_PARTIAL },
+  { tracks: ["full"], accounts: MGLOBAL, failure: INSUFFICIENT_REMAINING },
+  { tracks: ["loss_policy"], accounts: MGLOBAL, failure: SAFE_TRANSFER },
+  { tracks: PARTIAL_TRACKS, accounts: MGLOBAL, failure: CUSTODIAN },
+  { tracks: FULL_TRACKS, accounts: MF_ONE, failure: MV_LIMIT },
 ];
 
 const MIDAS_CHECK = "midas-mf-one-liquidity";
@@ -382,28 +460,28 @@ function realRun(ctx: ScenarioContext): Run {
     (t.queued ?? []).map(a => optimisticResult(creditAccount(ctx, a), t.id)),
   );
   const run: Run = { tracks, results, whitelist: [...WHITELIST] };
-  for (const { tracks: trackIds, accounts, error } of REAL_FAILURES) {
-    setResult(ctx, run, trackIds, accounts, error);
+  for (const { tracks: trackIds, accounts, failure } of REAL_FAILURES) {
+    setResult(ctx, run, trackIds, accounts, failure);
   }
   return run;
 }
 
 /**
- * Gives each account a result on each track, replacing the one it had. A success without `error`
+ * Gives each account a result on each track, replacing the one it had. A success without `failure`
  */
 function setResult(
   ctx: ScenarioContext,
   run: Run,
   trackIds: string[],
   accounts: Address[],
-  error?: OptimisticError,
+  failure?: LiquidationFailure,
 ): void {
   for (const trackId of trackIds) {
     for (const address of accounts) {
       const result = optimisticResult(
         creditAccount(ctx, address),
         trackId,
-        error,
+        failure,
       );
       const i = run.results.findIndex(
         r => r.trackId === trackId && isAddressEqual(r.account, address),
@@ -424,15 +502,15 @@ function failSucceeded(
   run: Run,
   trackIds: string[],
   accounts: Address[],
-  error: OptimisticError,
+  failure: LiquidationFailure,
 ): void {
   for (const r of run.results) {
     if (
-      !r.error &&
+      !r.failure &&
       trackIds.includes(r.trackId) &&
       includes(accounts, r.account)
     ) {
-      r.error = error;
+      r.failure = failure;
     }
   }
 }
@@ -730,11 +808,11 @@ export const SCENARIOS: Scenario[] = [
       setResult(ctx, run, PARTIAL_TRACKS, [TIER_SINGLE], LIQUIDATED_MORE);
       const template = creditAccount(ctx, BEEFY_ETH[0]);
       for (const trackId of LIQUIDATING_TRACKS) {
-        const error = FULL_TRACKS.includes(trackId)
+        const failure = FULL_TRACKS.includes(trackId)
           ? SAFE_TRANSFER
           : ZERO_OPTIMAL;
         run.results.push({
-          ...optimisticResult(template, trackId, error),
+          ...optimisticResult(template, trackId, failure),
           account: UNKNOWN_ACCOUNT,
         });
       }

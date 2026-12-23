@@ -6,7 +6,7 @@ export * from "./ErrorHandler.js";
 export * from "./ExecuteLiquidationError.js";
 export * from "./FetchPriceUpdatesError.js";
 export * from "./ForkRestoreError.js";
-export * from "./getOptimisticError.js";
+export * from "./getLiquidationFailure.js";
 export * from "./getTransactionHash.js";
 export * from "./InduceBadDebtError.js";
 export * from "./isRevertedWith.js";

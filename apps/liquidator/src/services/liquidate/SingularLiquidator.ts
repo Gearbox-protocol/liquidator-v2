@@ -1,4 +1,3 @@
-import { LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type {
   CommonSchema,
   FullLiquidatorSchema,
@@ -24,9 +23,8 @@ import {
 import { DI } from "../../di.js";
 import {
   ExecuteLiquidationError,
-  type ExplainedError,
-  getOptimisticError,
-  getTransactionHash,
+  type ExplainedLiquidation,
+  getLiquidationFailure,
   ReadBalancesError,
 } from "../../errors/index.js";
 import { LoggerFactory } from "../../log/index.js";
@@ -205,9 +203,9 @@ export default class SingularLiquidator
       LoggerFactory.setLogContext({ account: acc.creditAccount });
       const result = await this.#liquidateOneOptimistic(acc);
       LoggerFactory.clearLogContext();
-      const status = result.error ? "FAIL" : "OK";
+      const status = result.failure ? "FAIL" : "OK";
       const msg = `[${i + 1}/${total}] ${acc.creditAccount} in ${acc.creditManager} ${status}`;
-      if (result.error) {
+      if (result.failure) {
         this.logger.warn(msg);
       } else {
         success++;
@@ -265,19 +263,19 @@ export default class SingularLiquidator
         );
         return;
       } catch (e) {
-        const decoded = await this.errorHandler.explain(e);
+        const explained = await this.errorHandler.explain(e);
         this.logger.error(
-          `cant liquidate with ${s.name}: ${decoded.shortMessage}`,
+          e,
+          `cant liquidate with ${s.name}: ${explained.failure.message}`,
         );
         this.notifier.alert(
           new LiquidationErrorNotification(
             this.sdk,
             ca,
             s.name,
-            decoded.shortMessage,
+            explained,
             pathHuman,
             whitelistReason,
-            getTransactionHash(e),
           ),
         );
       }
@@ -373,10 +371,10 @@ export default class SingularLiquidator
       this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
     } catch (e) {
       // the trace must be captured before the fork is restored
-      const decoded = await this.#explainOptimistic(e, acc.creditAccount);
-      result.traceFile = decoded.traceFile;
-      result.error = decoded.error;
-      this.logger.error(e, `cannot liquidate: ${decoded.shortMessage}`);
+      const explained = await this.#explainOptimistic(e, acc.creditAccount);
+      result.traceFile = explained.traceFile;
+      result.failure = explained.failure;
+      this.logger.error(e, `cannot liquidate: ${explained.failure.message}`);
     } finally {
       try {
         await snapshot.restore();
@@ -402,7 +400,7 @@ export default class SingularLiquidator
   async #explainOptimistic(
     error: unknown,
     creditAccount: Address,
-  ): Promise<ExplainedError> {
+  ): Promise<ExplainedLiquidation> {
     try {
       return await this.errorHandler.explain(error, {
         saveTrace: true,
@@ -410,12 +408,7 @@ export default class SingularLiquidator
       });
     } catch (e) {
       this.logger.warn(e, "failed to explain liquidation error");
-      const message = LiquidatorError.describe(error);
-      return {
-        shortMessage: message,
-        longMessage: message,
-        error: getOptimisticError(error),
-      };
+      return { failure: getLiquidationFailure(error) };
     }
   }
 

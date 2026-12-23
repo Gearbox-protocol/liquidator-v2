@@ -1,7 +1,7 @@
 import type {
   ExecutionReport,
+  LiquidationFailure,
   MarketCheckResult,
-  OptimisticError,
   OptimisticResult,
   TrackReport,
   TypedSDKState,
@@ -9,16 +9,23 @@ import type {
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-export const SKIPPED: OptimisticError = {
+export const SKIPPED: LiquidationFailure = {
   code: "skipped",
   reason: "zero-optimal-amount",
-  message: "optimal liquidation amount is zero",
+  message: "Partial liquidation preview: optimal liquidation amount is zero",
 };
 
-export const REVERTED: OptimisticError = {
+export const REVERTED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
-  reverts: [{ revert: "SafeTransferFailed" }],
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: SafeTransferFailed",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "SafeTransferFailed",
+    },
+  ],
 };
 
 /**
@@ -98,13 +105,13 @@ export function trackReport(
 }
 
 /**
- * Result of a full liquidation of the account on the track. Succeeded unless `error` is given.
+ * Result of a full liquidation of the account on the track. Succeeded unless `failure` is given.
  * Balances before are the account's balances in the fixture state
  */
 export function optimisticResult(
   ca: CreditAccountData,
   trackId: string,
-  error?: OptimisticError,
+  failure?: LiquidationFailure,
 ): OptimisticResult {
   return {
     strategy: "full",
@@ -121,7 +128,7 @@ export function optimisticResult(
     balancesAfter: {},
     hfBefore: ca.healthFactor,
     hfAfter: 0n,
-    error,
+    failure,
   };
 }
 

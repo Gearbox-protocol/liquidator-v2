@@ -1,11 +1,17 @@
 import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
+  failureReason,
+  formatFailureReason,
+  MAX_REASON_LENGTH,
+} from "@gearbox-protocol/liquidator-v2-config";
+import {
   type CreditAccountData,
   etherscanUrl,
   type OnchainSDK,
 } from "@gearbox-protocol/sdk/onchain";
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
 import type { Hex } from "viem";
+import type { ExplainedLiquidation } from "../../errors/index.js";
 import { censor } from "../../log/censor.js";
 import AccountNotification from "./AccountNotification.js";
 import joinCalls from "./joinCalls.js";
@@ -20,26 +26,24 @@ export class LiquidationErrorNotification
   readonly #whitelistReason?: string;
   readonly #txHash?: Hex;
 
-  /**
-   * @param txHash transaction submitted by the failed attempt, which may have reverted or may still be pending
-   */
   constructor(
     sdk: OnchainSDK,
     ca: CreditAccountData,
     strategyName: string,
-    error: string,
+    explained: ExplainedLiquidation,
     callsHuman?: string[],
     whitelistReason?: string,
-    txHash?: Hex,
   ) {
     super(sdk, ca);
     this.#strategyName = strategyName;
-    const censored = censor(error);
-    this.#error =
-      censored.length > 128 ? `${censored.slice(0, 128)}...` : censored;
+    const { reason, origin } = failureReason(explained.failure);
+    this.#error = formatFailureReason(
+      { reason: censor(reason), origin },
+      MAX_REASON_LENGTH,
+    );
     this.#callsHuman = callsHuman;
     this.#whitelistReason = whitelistReason;
-    this.#txHash = txHash;
+    this.#txHash = explained.txHash;
   }
 
   public get dedupeKey(): string {

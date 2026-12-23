@@ -1,7 +1,6 @@
 export * from "./annotateAccount";
 export * from "./ExecutionAnalyzer";
 export * from "./exemptions";
-export * from "./formatOptimisticError";
 export * from "./getAccountAlertStatus";
 export * from "./getAccountFindingsBase";
 export * from "./getAccountTracks";

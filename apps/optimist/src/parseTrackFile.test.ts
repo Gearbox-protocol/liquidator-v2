@@ -1,6 +1,6 @@
 import {
   formatOptimisticRecord,
-  type OptimisticError,
+  type LiquidationFailure,
   type OptimisticRecord,
   type OptimisticResult,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -17,7 +17,7 @@ const ASSET: Address = "0x5555555555555555555555555555555555555555";
 
 function result(
   account: Address,
-  error?: OptimisticError,
+  failure?: LiquidationFailure,
 ): OptimisticResult<bigint, "partial"> {
   return {
     strategy: "partial",
@@ -28,7 +28,7 @@ function result(
     gasUsed: 1200345n,
     liquidatorPremium: 10n ** 18n,
     gasCost: 3n,
-    error,
+    failure,
     balancesBefore: { [ASSET]: 100n },
     balancesAfter: { [ASSET]: 0n },
     hfBefore: 9500n,
@@ -44,20 +44,28 @@ function result(
   };
 }
 
-const REVERTED: OptimisticError = {
+const REVERTED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: InsufficientBalance",
   reverts: [
     {
       contract: CM,
+      label: "Gearbox::CreditFacadeV3",
       functionName: "liquidateCreditAccount",
       revert: "InsufficientBalance",
       revertArgs: [ASSET, 10n ** 30n],
     },
+    { label: "Token::USDC", functionName: "transfer", revert: "paused" },
   ],
 };
 
-const MULTILINE: OptimisticError = {
+const TX_REVERTED: LiquidationFailure = {
+  code: "tx-reverted",
+  message: "Executing liquidation: transaction reverted",
+};
+
+const MULTILINE: LiquidationFailure = {
   code: "skipped",
   reason: "not-optimally-repayable",
   message: "cannot liquidate:\nline two",
@@ -157,6 +165,7 @@ describe("track file round trip", () => {
       result: result(ACC_2, MULTILINE),
     },
     { type: "result", result: result(ACC_3, REVERTED) },
+    { type: "result", result: result(ACC_1, TX_REVERTED) },
     { type: "end", error: "Error: first\nsecond" },
   ];
 
@@ -172,12 +181,15 @@ describe("track file round trip", () => {
       result(ACC_1),
       result(ACC_2, MULTILINE),
       result(ACC_3, REVERTED),
+      result(ACC_1, TX_REVERTED),
     ]);
     expect(parsed.liquidatorError).toBe("Error: first\nsecond");
 
     const [r, , reverted] = parsed.results;
-    if (reverted.error?.code === "reverted") {
-      expect(typeof reverted.error.reverts[0].revertArgs?.[1]).toBe("bigint");
+    if (reverted.failure?.code === "reverted") {
+      expect(typeof reverted.failure.reverts?.[0].revertArgs?.[1]).toBe(
+        "bigint",
+      );
     }
     expect(typeof r.gasUsed).toBe("bigint");
     expect(typeof r.hfBefore).toBe("bigint");

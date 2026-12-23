@@ -17,9 +17,9 @@ import { trackFailure } from "./trackFailure";
 export type AccountTrackStatus =
   /** From the account's result on the track: the track liquidated the account */
   | "success"
-  /** From the account's result on the track: its `error.code` is `skipped`, the track chose not to attempt the account */
+  /** From the account's result on the track: its `failure.code` is `skipped`, the track chose not to attempt the account */
   | "skipped"
-  /** From the account's result on the track: an error with any other code, the track attempted the account and the attempt failed */
+  /** From the account's result on the track: a failure with any other code, the track attempted the account and the attempt failed */
   | "failed"
   /**
    * No result for the account, and it is in the track's `notApplicable`: no strategy of the track
@@ -122,10 +122,10 @@ function accountTrackResult(
   const trackId = state.track.id;
   const result = state.results.get(account);
   if (result) {
-    if (!result.error) {
+    if (!result.failure) {
       return { trackId, status: "success", result };
     }
-    const status = result.error.code === "skipped" ? "skipped" : "failed";
+    const status = result.failure.code === "skipped" ? "skipped" : "failed";
     return { trackId, status, result };
   }
   if (state.notApplicable.has(account)) {

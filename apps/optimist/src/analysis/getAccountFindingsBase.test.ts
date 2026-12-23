@@ -1,4 +1,4 @@
-import type { OptimisticError } from "@gearbox-protocol/liquidator-v2-config";
+import type { LiquidationFailure } from "@gearbox-protocol/liquidator-v2-config";
 import { type Address, isAddressEqual } from "viem";
 import { describe, expect, it } from "vitest";
 
@@ -26,12 +26,25 @@ const SDK = loadFixtureSdk(state => {
   }
 });
 
-const REVERTED: OptimisticError = {
+const MESSAGE =
+  "Simulating liquidation: liquidateCreditAccount reverted: SafeTransferFailed";
+
+const REVERTED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
+  message: MESSAGE,
   reverts: [
-    { revert: "SafeTransferFailed", functionName: "liquidateCreditAccount" },
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "SafeTransferFailed",
+    },
+    { label: "Token::USDC", functionName: "transfer", revert: "paused" },
   ],
+};
+
+const TX_REVERTED: LiquidationFailure = {
+  code: "tx-reverted",
+  message: "Executing liquidation: transaction reverted",
 };
 
 function accountTracks(tracks: AccountTrackResult[]): AccountTracks {
@@ -61,14 +74,29 @@ describe("getAccountFindingsBase", () => {
       creditManager: ACCOUNT.creditManager,
       annotation: "paused",
       failures: [
-        {
-          trackId: "full",
-          reason: "SafeTransferFailed in liquidateCreditAccount",
-        },
+        { trackId: "full", reason: MESSAGE, origin: "USDC.transfer: paused" },
         { trackId: "partial", reason: "not attempted" },
         { trackId: "loss-policy", reason: "not discovered" },
       ],
     });
+  });
+
+  it("keeps the whole message of a failure", () => {
+    const message = `Executing liquidation: ${"x".repeat(300)}`;
+    const base = getAccountFindingsBase(
+      SDK,
+      accountTracks([
+        {
+          trackId: "full",
+          status: "failed",
+          result: optimisticResult(ACCOUNT, "full", {
+            ...TX_REVERTED,
+            message,
+          }),
+        },
+      ]),
+    );
+    expect(base.failures).toEqual([{ trackId: "full", reason: message }]);
   });
 
   it("does not list tracks that skipped, succeeded, failed as a track or do not apply", () => {

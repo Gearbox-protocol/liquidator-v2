@@ -1,14 +1,16 @@
-import type {
-  FailedAccountFinding,
-  Finding,
-  LiquidationDiscountFinding,
-  MarketChecksFailedFinding,
-  MissingPermissionsFinding,
-  TrackFailedFinding,
-  TrackFailure,
-  TrackReport,
-  UnverifiedAccountFinding,
-  WhitelistUnavailableFinding,
+import {
+  type FailedAccountFinding,
+  type Finding,
+  formatFailureReason,
+  type LiquidationDiscountFinding,
+  MAX_REASON_LENGTH,
+  type MarketChecksFailedFinding,
+  type MissingPermissionsFinding,
+  type TrackFailedFinding,
+  type TrackFailure,
+  type TrackReport,
+  type UnverifiedAccountFinding,
+  type WhitelistUnavailableFinding,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { TokenAmount } from "@gearbox-protocol/sdk/model";
 import { shortAddress } from "@gearbox-protocol/sdk/onchain";
@@ -18,7 +20,6 @@ import { type Address, formatUnits } from "viem";
 import type { TypedSDK } from "../types";
 import { type AccountDetails, getAccountDetails } from "./getAccountDetails";
 
-const MAX_REASON_LENGTH = 80;
 const MAX_COLLATERALS = 2;
 /** Failures are in the order of tracks in the config, which is their priority */
 const MAX_FAILURES = 2;
@@ -152,7 +153,7 @@ function formatTrackFailure(
   failure: TrackFailure,
   tracks: TrackReport[],
 ): Markdown {
-  const reason = truncate(failure.reason, MAX_REASON_LENGTH);
+  const reason = formatFailureReason(failure, MAX_REASON_LENGTH);
   if (failure.trackId === undefined) {
     return md`${reason}`;
   }
@@ -218,8 +219,4 @@ function creditManagerLabel(sdk: TypedSDK, creditManager: Address): string {
   } catch {
     return creditManager;
   }
-}
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }

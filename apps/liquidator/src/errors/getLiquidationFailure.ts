@@ -1,6 +1,6 @@
 import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type {
-  OptimisticError,
+  LiquidationFailure,
   RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
@@ -8,15 +8,16 @@ import {
   SimulationError,
 } from "@gearbox-protocol/sdk/onchain";
 import {
-  BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { decodeRevert } from "./decodeRevert.js";
 import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
+import { ReceiptTimeoutError } from "./ReceiptTimeoutError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
-export interface GetOptimisticErrorOptions {
+export interface GetLiquidationFailureOptions {
   /** Used to label the contract when the revert is not read from a trace */
   labels?: AddressMap<string>;
   /**
@@ -27,56 +28,44 @@ export interface GetOptimisticErrorOptions {
 }
 
 /**
- * Turns an error thrown during an optimistic liquidation into its structured form
+ * Turns an error thrown while liquidating an account into its serialized form.
+ * The message is the error's own; the cause chain decides the code
  */
-export function getOptimisticError(
+export function getLiquidationFailure(
   error: unknown,
-  options: GetOptimisticErrorOptions = {},
-): OptimisticError {
+  options: GetLiquidationFailureOptions = {},
+): LiquidationFailure {
   const { labels, tracedReverts } = options;
   const chain = causeChain(error);
+  const message = LiquidatorError.describe(error);
 
   // a skip can wrap a revert, and can itself be wrapped in the error of the liquidation phase
   const skipped = findInChain(chain, LiquidationSkippedError);
   if (skipped) {
-    return {
-      code: "skipped",
-      reason: skipped.reason,
-      message: skipped.message,
-    };
+    return { code: "skipped", reason: skipped.reason, message };
   }
 
   const reverted = findInChain(chain, ContractFunctionRevertedError);
   if (reverted) {
-    return {
-      code: "reverted",
-      reverts: tracedReverts?.length
-        ? tracedReverts
-        : [topLevelRevert(reverted, chain, labels)],
-    };
+    const reverts = tracedReverts?.length
+      ? tracedReverts
+      : [topLevelRevert(reverted, chain, labels)];
+    return { code: "reverted", message, reverts };
   }
 
-  const txReverted = findInChain(chain, TransactionRevertedError);
-  if (txReverted) {
-    return {
-      code: "tx-reverted",
-      txHash: txReverted.receipt.transactionHash,
-      ...(tracedReverts?.length ? { reverts: tracedReverts } : {}),
-    };
+  if (findInChain(chain, TransactionRevertedError)) {
+    return tracedReverts?.length
+      ? { code: "tx-reverted", message, reverts: tracedReverts }
+      : { code: "tx-reverted", message };
   }
 
-  let message = firstLine(error);
-  const cause = chain.at(1);
-  // a liquidator error already explains its causes
-  if (cause !== undefined && !(error instanceof LiquidatorError)) {
-    const causeName = cause instanceof Error ? `${cause.name}: ` : "";
-    message = `${message}: ${causeName}${firstLine(cause)}`;
+  if (
+    findInChain(chain, ReceiptTimeoutError) ||
+    findInChain(chain, WaitForTransactionReceiptTimeoutError)
+  ) {
+    return { code: "receipt-timeout", message };
   }
-  return {
-    code: "other",
-    name: error instanceof Error ? error.name : "unknown",
-    message: message.slice(0, 200),
-  };
+  return { code: "other", message };
 }
 
 function topLevelRevert(
@@ -102,16 +91,4 @@ function findInChain<T>(
   ctor: abstract new (...args: never[]) => T,
 ): T | undefined {
   return chain.find((e): e is T => e instanceof ctor);
-}
-
-function firstLine(error: unknown): string {
-  let message: string;
-  if (error instanceof BaseError) {
-    message = error.shortMessage;
-  } else if (error instanceof Error) {
-    message = error.message;
-  } else {
-    message = String(error);
-  }
-  return message.split("\n")[0];
 }
