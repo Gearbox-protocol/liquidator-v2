@@ -2,7 +2,6 @@ import { LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type {
   CommonSchema,
   FullLiquidatorSchema,
-  LiquidationStep,
   OptimisticResult,
   PartialLiquidatorSchema,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -16,12 +15,19 @@ import {
   type MultiCall,
   NATIVE_ADDRESS,
 } from "@gearbox-protocol/sdk/onchain";
-import { type Address, erc20Abi, formatEther } from "viem";
+import {
+  type Address,
+  erc20Abi,
+  formatEther,
+  type TransactionReceipt,
+} from "viem";
 import { DI } from "../../di.js";
 import {
+  ExecuteLiquidationError,
   type ExplainedError,
   getOptimisticError,
   getTransactionHash,
+  ReadBalancesError,
 } from "../../errors/index.js";
 import { LoggerFactory } from "../../log/index.js";
 import type { CreditAccountWhitelist } from "../CreditAccountWhitelist.js";
@@ -44,6 +50,7 @@ import LiquidationStrategyWalletPartial from "./LiquidationStrategyWalletPartial
 import type {
   ILiquidationStrategy,
   ILiquidatorService,
+  LiquidationRequest,
   LiquidatorContractsHealth,
 } from "./types.js";
 
@@ -244,9 +251,9 @@ export default class SingularLiquidator
         pathHuman = this.sdk.stringifyMultiCall([...preview.calls]);
         this.logger.debug({ pathHuman }, "path found");
 
-        await s.prepare?.(ca, preview);
+        await s.prepare(ca, preview);
         const request = await s.simulate(ca, preview);
-        const receipt = await this.client.sendTx(request);
+        const receipt = await this.#execute(request);
         this.notifier.alert(
           new LiquidationSuccessNotification(
             this.sdk,
@@ -300,13 +307,17 @@ export default class SingularLiquidator
     const start = Date.now();
     const snapshot = new AccountSnapshot(this.client.anvil);
     let restoreError: unknown;
-    let step: LiquidationStep = "make-liquidatable";
 
     try {
-      const balanceBefore = await this.#getBalances(
-        acc.underlying,
-        strategy.premiumReceiver,
-      );
+      let balanceBefore: LiquidatorBalances;
+      try {
+        balanceBefore = await this.#getBalances(
+          acc.underlying,
+          strategy.premiumReceiver,
+        );
+      } catch (e) {
+        throw new ReadBalancesError(e);
+      }
       const { account: ca, setup } = await strategy.makeLiquidatable(
         acc,
         snapshot,
@@ -318,7 +329,6 @@ export default class SingularLiquidator
         setup,
       });
 
-      step = "preview";
       this.logger.debug("previewing...");
       const preview = await strategy.preview(ca);
       this.logger.debug("preview successful");
@@ -328,18 +338,15 @@ export default class SingularLiquidator
 
       // writes here (e.g. approvals) must happen before the snapshot below,
       // so that they are not rolled back and can be reused by the next account
-      step = "prepare";
-      await strategy.prepare?.(ca, preview);
+      await strategy.prepare(ca, preview);
 
-      step = "simulate";
       const request = await strategy.simulate(ca, preview);
       this.logger.debug("simulate successful");
 
       // no-op when the setup has already taken the snapshot
       await snapshot.take();
 
-      step = "send";
-      const receipt = await this.client.sendTx(request);
+      const receipt = await this.#execute(request);
       result.gasUsed = receipt.gasUsed;
       this.logger.debug(
         `Liquidation tx receipt: hash=${receipt.transactionHash}, status=${receipt.status}, gas=${receipt.cumulativeGasUsed.toString()}`,
@@ -366,7 +373,7 @@ export default class SingularLiquidator
       this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
     } catch (e) {
       // the trace must be captured before the fork is restored
-      const decoded = await this.#explainOptimistic(e, acc.creditAccount, step);
+      const decoded = await this.#explainOptimistic(e, acc.creditAccount);
       result.traceFile = decoded.traceFile;
       result.error = decoded.error;
       this.logger.error(e, `cannot liquidate: ${decoded.shortMessage}`);
@@ -395,13 +402,11 @@ export default class SingularLiquidator
   async #explainOptimistic(
     error: unknown,
     creditAccount: Address,
-    step: LiquidationStep,
   ): Promise<ExplainedError> {
     try {
       return await this.errorHandler.explain(error, {
         saveTrace: true,
         creditAccount,
-        step,
       });
     } catch (e) {
       this.logger.warn(e, "failed to explain liquidation error");
@@ -409,8 +414,20 @@ export default class SingularLiquidator
       return {
         shortMessage: message,
         longMessage: message,
-        error: getOptimisticError(error, { step }),
+        error: getOptimisticError(error),
       };
+    }
+  }
+
+  /**
+   * Sends the liquidation transaction
+   * @throws {ExecuteLiquidationError}
+   */
+  async #execute(request: LiquidationRequest): Promise<TransactionReceipt> {
+    try {
+      return await this.client.sendTx(request);
+    } catch (e) {
+      throw new ExecuteLiquidationError(e);
     }
   }
 

@@ -61,6 +61,10 @@ export type MakeLiquidatableResult<
   setup?: StrategySetups<bigint>[K];
 };
 
+/**
+ * Each phase method throws only the error of its phase, which names the phase in its message.
+ * A `LiquidationSkippedError` is never thrown directly: it is the cause of the phase error
+ */
 export interface ILiquidationStrategy<
   K extends LiquidationStrategyKind = LiquidationStrategyKind,
 > {
@@ -91,6 +95,7 @@ export interface ILiquidationStrategy<
    * (e.g. approvals) happen before the snapshot and are reused by the next account
    * @param ca
    * @param snapshot
+   * @throws {SetupLiquidationError}
    */
   makeLiquidatable: (
     ca: CreditAccountData,
@@ -100,6 +105,7 @@ export interface ILiquidationStrategy<
   /**
    * Gathers all data required to generate transaction that liquidates account
    * @param ca
+   * @throws {PreviewLiquidationError}
    */
   preview: (ca: CreditAccountData) => Promise<StrategyPreviews<bigint>[K]>;
   /**
@@ -108,8 +114,9 @@ export interface ILiquidationStrategy<
    *
    * @param account
    * @param preview
+   * @throws {PrepareLiquidationError}
    */
-  prepare?: (
+  prepare: (
     account: CreditAccountData,
     preview: StrategyPreviews<bigint>[K],
   ) => Promise<void>;
@@ -123,6 +130,7 @@ export interface ILiquidationStrategy<
    * @param account
    * @param preview
    * @returns
+   * @throws {SimulateLiquidationError}
    */
   simulate: (
     account: CreditAccountData,

@@ -15,7 +15,10 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 import { DI } from "../../di.js";
-import { LiquidationSkippedError } from "../../errors/index.js";
+import {
+  LiquidationSkippedError,
+  LowerThresholdsError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import type { ISetupSnapshot } from "./types.js";
@@ -84,7 +87,7 @@ export class OptimisticLTs {
           { cause: e },
         );
       }
-      throw e;
+      throw new LowerThresholdsError(e);
     });
     this.#pending.upsert(ca.creditAccount, { oldLTs, newLTs });
     return {

@@ -13,36 +13,42 @@ import {
   iSecuritizeRedemptionGatewayV311Abi,
   type OnchainSDK,
   PERCENTAGE_FACTOR,
+  type PriceUpdate,
   type SecuritizeRedemptionGatewayAdapterContract,
   sendRawTx,
 } from "@gearbox-protocol/sdk/onchain";
-import { type Address, BaseError, encodeFunctionData, parseEther } from "viem";
+import {
+  type Address,
+  encodeFunctionData,
+  parseEther,
+  type TransactionReceipt,
+} from "viem";
 import { DI } from "../../di.js";
 import {
+  ContractPreviewError,
   errorAbis,
+  FetchPriceUpdatesError,
   LiquidationSkippedError,
+  LowerThresholdsError,
+  RedeemCollateralError,
   TransactionRevertedError,
 } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import { withImpersonation } from "../../utils/withImpersonation.js";
 import type Client from "../Client.js";
-import AccountHelper from "./AccountHelper.js";
+import AbstractLiquidationStrategy from "./AbstractLiquidationStrategy.js";
 import {
   resolveRWAContext,
   SecuritizeLiquidatorHelperContract,
 } from "./rwa/index.js";
 import type {
-  ILiquidationStrategy,
   ISetupSnapshot,
   LiquidationRequest,
   LiquidatorContractsHealth,
   MakeLiquidatableResult,
 } from "./types.js";
 
-export default class LiquidationStrategyRWAViaStablecoins
-  extends AccountHelper
-  implements ILiquidationStrategy<"rwa-via-stablecoins">
-{
+export default class LiquidationStrategyRWAViaStablecoins extends AbstractLiquidationStrategy<"rwa-via-stablecoins"> {
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
 
@@ -56,6 +62,8 @@ export default class LiquidationStrategyRWAViaStablecoins
   logger!: ILogger;
 
   public readonly kind = "rwa-via-stablecoins" as const;
+
+  protected readonly title = "RWA liquidation";
 
   #helper = new SecuritizeLiquidatorHelperContract();
 
@@ -88,7 +96,7 @@ export default class LiquidationStrategyRWAViaStablecoins
     return !!ctx;
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
     snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"rwa-via-stablecoins">> {
@@ -198,25 +206,30 @@ export default class LiquidationStrategyRWAViaStablecoins
       },
     );
     const { anvil } = this.client;
-    const receipt = await withImpersonation(
-      anvil,
-      investor,
-      this.logger,
-      async () => {
-        await anvil.setBalance({
-          address: investor,
-          value: parseEther("100000"),
-        });
-        const hash = await sendRawTx(anvil, {
-          account: investor,
-          tx: redeemTx,
-          gas: 30_000_000n,
-        });
-        return anvil.waitForTransactionReceipt({ hash });
-      },
-    );
-    if (receipt.status === "reverted") {
-      throw new TransactionRevertedError(receipt);
+    let receipt: TransactionReceipt;
+    try {
+      receipt = await withImpersonation(
+        anvil,
+        investor,
+        this.logger,
+        async () => {
+          await anvil.setBalance({
+            address: investor,
+            value: parseEther("100000"),
+          });
+          const hash = await sendRawTx(anvil, {
+            account: investor,
+            tx: redeemTx,
+            gas: 30_000_000n,
+          });
+          return anvil.waitForTransactionReceipt({ hash });
+        },
+      );
+      if (receipt.status === "reverted") {
+        throw new TransactionRevertedError(receipt);
+      }
+    } catch (e) {
+      throw new RedeemCollateralError(this.tokenSymbol(dsToken), e);
     }
     this.logger.debug(
       `redeemed ${this.sdk.tokensMeta.formatBN(dsToken, dsBalance, { symbol: true })} via ${this.sdk.labelAddress(gateway)} in tx ${receipt.transactionHash}`,
@@ -249,7 +262,11 @@ export default class LiquidationStrategyRWAViaStablecoins
     );
 
     // 4. Lower LTs to enable liquidation
-    await setLTZero(anvil, cs.state, this.logger);
+    try {
+      await setLTZero(anvil, cs.state, this.logger);
+    } catch (e) {
+      throw new LowerThresholdsError(e);
+    }
 
     const account = await this.sdk.accounts.getCreditAccountData(
       ca.creditAccount,
@@ -263,7 +280,9 @@ export default class LiquidationStrategyRWAViaStablecoins
     };
   }
 
-  public async preview(ca: CreditAccountData): Promise<RwaStrategyPreview> {
+  protected async previewUnsafe(
+    ca: CreditAccountData,
+  ): Promise<RwaStrategyPreview> {
     const ctx = resolveRWAContext(this.sdk, ca, this.logger);
     const redemptionGateway = ctx?.gateway;
     if (!redemptionGateway) {
@@ -271,32 +290,36 @@ export default class LiquidationStrategyRWAViaStablecoins
         `cannot resolve redemption gateway for ${this.sdk.labelAddress(ca.underlying)} in ${this.sdk.labelAddress(ca.creditManager)}`,
       );
     }
-    const priceUpdates = await this.sdk.accounts.getOnDemandPriceUpdates(
-      ca,
-      !this.config.updateReservePrices,
-    );
+    let priceUpdates: PriceUpdate[];
     try {
-      const { result: canLiquidate } = await this.client.pub.simulateContract({
+      priceUpdates = await this.sdk.accounts.getOnDemandPriceUpdates(
+        ca,
+        !this.config.updateReservePrices,
+      );
+    } catch (e) {
+      throw new FetchPriceUpdatesError(e);
+    }
+    let canLiquidate: boolean;
+    try {
+      ({ result: canLiquidate } = await this.client.pub.simulateContract({
         account: this.client.account,
         abi: [...securitizeLiquidatorHelperAbi, ...errorAbis],
         address: this.#helper.address,
         functionName: "canLiquidateViaStablecoins",
         args: [ca.creditAccount, redemptionGateway, priceUpdates],
-      });
-      this.logger.info(`can liquidate via stablecoins: ${canLiquidate}`);
-      if (!canLiquidate) {
-        this.logger.info(
-          `account ${ca.creditAccount} cannot be liquidated via stablecoins yet`,
-        );
-        throw new LiquidationSkippedError(
-          "not-liquidatable-via-stablecoins",
-          "account cannot be liquidated via stablecoins",
-        );
-      }
+      }));
     } catch (e) {
-      throw new BaseError("cant preview rwa liquidation", {
-        cause: e as Error,
-      });
+      throw new ContractPreviewError("Securitize liquidator helper", e);
+    }
+    this.logger.info(`can liquidate via stablecoins: ${canLiquidate}`);
+    if (!canLiquidate) {
+      this.logger.info(
+        `account ${ca.creditAccount} cannot be liquidated via stablecoins yet`,
+      );
+      throw new LiquidationSkippedError(
+        "not-liquidatable-via-stablecoins",
+        "account cannot be liquidated via stablecoins",
+      );
     }
 
     return {
@@ -307,7 +330,7 @@ export default class LiquidationStrategyRWAViaStablecoins
     };
   }
 
-  public async simulate(
+  protected async simulateUnsafe(
     account: CreditAccountData,
     preview: RwaStrategyPreview,
   ): Promise<LiquidationRequest> {

@@ -9,7 +9,6 @@ import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
 import * as liquidatorAbis from "@gearbox-protocol/liquidator-contracts/abi";
 import type {
   CommonSchema,
-  LiquidationStep,
   OptimisticError,
   RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -44,10 +43,6 @@ export interface ExplainOptions {
    * Credit account the error belongs to, used to name the trace file
    */
   creditAccount?: Address;
-  /**
-   * Step of the optimistic liquidation that was running when the error was thrown
-   */
-  step?: LiquidationStep;
 }
 
 export interface ExplainedError {
@@ -103,11 +98,7 @@ export class ErrorHandler {
       : undefined;
     return {
       ...text,
-      error: getOptimisticError(error, {
-        step: opts.step,
-        labels,
-        tracedReverts,
-      }),
+      error: getOptimisticError(error, { labels, tracedReverts }),
     };
   }
 

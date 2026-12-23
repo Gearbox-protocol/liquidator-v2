@@ -10,6 +10,10 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import { encodeFunctionData, parseEther } from "viem";
 import { DI } from "../../di.js";
+import {
+  SetBotPermissionsError,
+  TransactionRevertedError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import { DELEVERAGE_PERMISSIONS } from "../../utils/permissions.js";
 import { withImpersonation } from "../../utils/withImpersonation.js";
@@ -35,7 +39,7 @@ export default class LiquidationStrategyDeleverage extends LiquidationStrategyPa
     return "deleverage";
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
     snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"deleverage">> {
@@ -45,6 +49,15 @@ export default class LiquidationStrategyDeleverage extends LiquidationStrategyPa
       this.logger.debug("skipping force-enabling deleverage bot");
       return { ...core, setup: { ...core.setup, botForceEnabled: false } };
     }
+    try {
+      await this.#setBotPermissions(ca);
+    } catch (e) {
+      throw new SetBotPermissionsError(e);
+    }
+    return { ...core, setup: { ...core.setup, botForceEnabled: true } };
+  }
+
+  async #setBotPermissions(ca: CreditAccountData): Promise<void> {
     const { creditFacade } = this.sdk.marketRegister.findCreditManager(
       ca.creditManager,
     );
@@ -79,17 +92,12 @@ export default class LiquidationStrategyDeleverage extends LiquidationStrategyPa
         return anvil.waitForTransactionReceipt({ hash });
       },
     );
-    const hash = receipt.transactionHash;
     if (receipt.status === "reverted") {
-      throw new Error(
-        `failed to set bot permissions for account ${ca.creditAccount} in tx ${hash}: reverted`,
-      );
+      throw new TransactionRevertedError(receipt);
     }
     this.logger.debug(
-      `set bot permissions for account ${ca.creditAccount} in tx ${hash}`,
+      `set bot permissions for account ${ca.creditAccount} in tx ${receipt.transactionHash}`,
     );
-
-    return { ...core, setup: { ...core.setup, botForceEnabled: true } };
   }
 
   protected override ignoreReservePrices(_ca: CreditAccountData): boolean {

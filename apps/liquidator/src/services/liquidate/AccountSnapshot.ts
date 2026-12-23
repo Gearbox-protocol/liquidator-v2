@@ -1,6 +1,6 @@
 import type { AnvilClient } from "@gearbox-protocol/sdk/dev";
 import type { Hex } from "viem";
-import { ForkRestoreError } from "../../errors/index.js";
+import { ForkRestoreError, SnapshotForkError } from "../../errors/index.js";
 import type { ISetupSnapshot } from "./types.js";
 
 /**
@@ -18,10 +18,18 @@ export class AccountSnapshot implements ISetupSnapshot {
     this.#anvil = anvil;
   }
 
+  /**
+   * @throws {SnapshotForkError}
+   */
   public take(): Promise<void> {
-    this.#taking ??= this.#anvil.snapshot().then(id => {
-      this.#id = id;
-    });
+    this.#taking ??= this.#anvil.snapshot().then(
+      id => {
+        this.#id = id;
+      },
+      e => {
+        throw new SnapshotForkError(e);
+      },
+    );
     return this.#taking;
   }
 

@@ -1,6 +1,7 @@
 import type { WalletStrategyPreview } from "@gearbox-protocol/liquidator-v2-config";
+import type { TxCall } from "@gearbox-protocol/sdk/model";
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
-import { BaseError } from "viem";
+import { BuildLiquidationTxError } from "../../errors/index.js";
 import LiquidationStrategyWalletBase from "./LiquidationStrategyWalletBase.js";
 import type { MakeLiquidatableResult } from "./types.js";
 
@@ -18,6 +19,8 @@ export default class LiquidationStrategyWalletFull extends LiquidationStrategyWa
 
   public readonly name = "wallet-full";
 
+  protected readonly title = "Wallet liquidation";
+
   /**
    * Registers the dedicated Midas/Securitize liquidator contracts in the sdk,
    * so that the compressor's calldata targeting them can be stringified.
@@ -26,35 +29,34 @@ export default class LiquidationStrategyWalletFull extends LiquidationStrategyWa
     await this.sdk.liquidations.loadRWALiquidators();
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
   ): Promise<MakeLiquidatableResult<"wallet-full">> {
     // is handled on optimistic runner level (funding, kyc and zero-lt scripts)
     return { account: ca };
   }
 
-  public async preview(
+  protected async previewUnsafe(
     ca: CreditAccountData,
   ): Promise<WalletStrategyPreview<bigint>> {
     const liquidator = this.client.address;
     const ignoreReservePrices = !this.config.updateReservePrices;
+    const details = await this.sdk.liquidations.getLiquidationDetails({
+      creditAccount: ca.creditAccount,
+      liquidator,
+      ignoreReservePrices,
+    });
+    this.assertLiquidatorEligible(details);
+    let rawTx: TxCall;
     try {
-      const details = await this.sdk.liquidations.getLiquidationDetails({
+      rawTx = await this.sdk.liquidations.buildLiquidationTx({
         creditAccount: ca.creditAccount,
         liquidator,
         ignoreReservePrices,
       });
-      this.assertLiquidatorEligible(details);
-      const rawTx = await this.sdk.liquidations.buildLiquidationTx({
-        creditAccount: ca.creditAccount,
-        liquidator,
-        ignoreReservePrices,
-      });
-      return this.walletPreview(details, rawTx);
     } catch (e) {
-      throw new BaseError("cant preview wallet liquidation", {
-        cause: e as Error,
-      });
+      throw new BuildLiquidationTxError(e);
     }
+    return this.walletPreview(details, rawTx);
   }
 }

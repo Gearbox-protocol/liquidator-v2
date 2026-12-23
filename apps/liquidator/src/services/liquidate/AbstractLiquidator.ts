@@ -17,7 +17,6 @@ import { Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import { ServiceStartedNotification } from "../notifier/index.js";
 import type { IOptimisticOutputWriter } from "../output/index.js";
-import AccountHelper from "./AccountHelper.js";
 import type { LiquidatorContractsHealth } from "./types.js";
 
 export interface LiquidatorBalances {
@@ -31,9 +30,7 @@ export interface LiquidatorBalances {
   underlying: bigint;
 }
 
-export default abstract class AbstractLiquidator<
-  TConfig extends CommonSchema,
-> extends AccountHelper {
+export default abstract class AbstractLiquidator<TConfig extends CommonSchema> {
   @Logger("Liquidator")
   logger!: ILogger;
 

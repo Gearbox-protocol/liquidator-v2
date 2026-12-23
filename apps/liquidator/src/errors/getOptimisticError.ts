@@ -1,6 +1,5 @@
 import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type {
-  LiquidationStep,
   OptimisticError,
   RevertedCall,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -18,8 +17,6 @@ import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
 export interface GetOptimisticErrorOptions {
-  /** Step that was running when the error was thrown */
-  step?: LiquidationStep;
   /** Used to label the contract when the revert is not read from a trace */
   labels?: AddressMap<string>;
   /**
@@ -36,10 +33,10 @@ export function getOptimisticError(
   error: unknown,
   options: GetOptimisticErrorOptions = {},
 ): OptimisticError {
-  const { step, labels, tracedReverts } = options;
+  const { labels, tracedReverts } = options;
   const chain = causeChain(error);
 
-  // a skip can wrap a revert, and can itself be wrapped, e.g. in `BaseError("cant preview ...")`
+  // a skip can wrap a revert, and can itself be wrapped in the error of the liquidation phase
   const skipped = findInChain(chain, LiquidationSkippedError);
   if (skipped) {
     return {
@@ -53,7 +50,6 @@ export function getOptimisticError(
   if (reverted) {
     return {
       code: "reverted",
-      step,
       reverts: tracedReverts?.length
         ? tracedReverts
         : [topLevelRevert(reverted, chain, labels)],
@@ -78,7 +74,6 @@ export function getOptimisticError(
   }
   return {
     code: "other",
-    step,
     name: error instanceof Error ? error.name : "unknown",
     message: message.slice(0, 200),
   };

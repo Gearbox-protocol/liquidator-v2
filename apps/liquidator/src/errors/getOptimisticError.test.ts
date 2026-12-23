@@ -17,7 +17,9 @@ import { describe, expect, it } from "vitest";
 
 import { getOptimisticError } from "./getOptimisticError.js";
 import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
+import { PreviewLiquidationError } from "./PreviewLiquidationError.js";
 import { ReceiptTimeoutError } from "./ReceiptTimeoutError.js";
+import { SimulateLiquidationError } from "./SimulateLiquidationError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
 const FACADE: Address = "0xD032Ae98974063Aa4F24d65358f947EE198E4944";
@@ -57,22 +59,20 @@ describe("getOptimisticError", () => {
       "zero-optimal-amount",
       "optimal liquidation amount is zero",
     );
-    expect(getOptimisticError(e, { step: "preview" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "skipped",
       reason: "zero-optimal-amount",
       message: "optimal liquidation amount is zero",
     });
   });
 
-  it("finds a skip wrapped in a BaseError", () => {
+  it("finds a skip wrapped in the error of its phase", () => {
     const skip = new LiquidationSkippedError(
       "not-partially-liquidatable",
       "account cannot be partially liquidated",
     );
-    const e = new BaseError("cant preview partial wallet liquidation", {
-      cause: skip,
-    });
-    expect(getOptimisticError(e, { step: "preview" })).toEqual({
+    const e = new PreviewLiquidationError("Partial wallet liquidation", skip);
+    expect(getOptimisticError(e)).toEqual({
       code: "skipped",
       reason: "not-partially-liquidatable",
       message: "account cannot be partially liquidated",
@@ -80,12 +80,14 @@ describe("getOptimisticError", () => {
   });
 
   it("prefers a skip over the revert it wraps", () => {
-    const e = new LiquidationSkippedError(
-      "not-liquidatable",
-      "credit account is not liquidatable",
-      { cause: executionError(safeTransferFailed) },
+    const e = new SimulateLiquidationError(
+      new LiquidationSkippedError(
+        "not-liquidatable",
+        "credit account is not liquidatable",
+        { cause: executionError(safeTransferFailed) },
+      ),
     );
-    expect(getOptimisticError(e, { step: "simulate" })).toMatchObject({
+    expect(getOptimisticError(e)).toMatchObject({
       code: "skipped",
       reason: "not-liquidatable",
     });
@@ -95,9 +97,8 @@ describe("getOptimisticError", () => {
     const e = new BaseError("outer", {
       cause: executionError(safeTransferFailed),
     });
-    expect(getOptimisticError(e, { step: "simulate" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "reverted",
-      step: "simulate",
       reverts: [
         {
           revert: "SafeTransferFailed",
@@ -128,10 +129,9 @@ describe("getOptimisticError", () => {
     ];
     expect(
       getOptimisticError(executionError(safeTransferFailed), {
-        step: "simulate",
         tracedReverts,
       }),
-    ).toEqual({ code: "reverted", step: "simulate", reverts: tracedReverts });
+    ).toEqual({ code: "reverted", reverts: tracedReverts });
   });
 
   it("falls back to the top-level revert when the trace has none", () => {
@@ -148,9 +148,7 @@ describe("getOptimisticError", () => {
       errorName: "InsufficientBalance",
       args: [FACADE, 10n ** 30n],
     });
-    const result = getOptimisticError(executionError(data), {
-      step: "simulate",
-    });
+    const result = getOptimisticError(executionError(data));
     expect(result).toMatchObject({
       code: "reverted",
       reverts: [
@@ -169,11 +167,8 @@ describe("getOptimisticError", () => {
       errorName: "Error",
       args: ["not enough collateral"],
     });
-    expect(
-      getOptimisticError(executionError(data), { step: "simulate" }),
-    ).toEqual({
+    expect(getOptimisticError(executionError(data))).toEqual({
       code: "reverted",
-      step: "simulate",
       reverts: [
         {
           revert: "not enough collateral",
@@ -187,11 +182,8 @@ describe("getOptimisticError", () => {
   it("uses the selector of an error that is not in the ABI", () => {
     const data: Hex =
       "0x12345678000000000000000000000000000000000000000000000000000000000000002a";
-    expect(
-      getOptimisticError(executionError(data), { step: "send" }),
-    ).toMatchObject({
+    expect(getOptimisticError(executionError(data))).toMatchObject({
       code: "reverted",
-      step: "send",
       reverts: [{ revert: "0x12345678" }],
     });
   });
@@ -207,9 +199,8 @@ describe("getOptimisticError", () => {
       { to: FACADE, data: callData },
       [...abi],
     );
-    expect(getOptimisticError(e, { step: "simulate" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "reverted",
-      step: "simulate",
       reverts: [
         {
           revert: "SafeTransferFailed",
@@ -240,7 +231,7 @@ describe("getOptimisticError", () => {
     const e = new TransactionRevertedError({
       transactionHash,
     } as TransactionReceipt);
-    expect(getOptimisticError(e, { step: "send" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "tx-reverted",
       txHash: transactionHash,
     });
@@ -252,19 +243,29 @@ describe("getOptimisticError", () => {
       transactionHash,
       new WaitForTransactionReceiptTimeoutError({ hash: transactionHash }),
     );
-    expect(getOptimisticError(e, { step: "send" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "other",
-      step: "send",
       name: "ReceiptTimeoutError",
       message: "transaction submitted, but timed out waiting for its receipt",
     });
   });
 
-  it("returns other with the step for a plain error", () => {
-    const e = new Error(`no route found\n${"x".repeat(300)}`);
-    expect(getOptimisticError(e, { step: "preview" })).toEqual({
+  it("uses the complete message of a phase error", () => {
+    const e = new PreviewLiquidationError(
+      "Full liquidation",
+      new Error("no route found"),
+    );
+    expect(getOptimisticError(e)).toEqual({
       code: "other",
-      step: "preview",
+      name: "PreviewLiquidationError",
+      message: "Full liquidation preview: no route found",
+    });
+  });
+
+  it("returns the first line of a plain error as other", () => {
+    const e = new Error(`no route found\n${"x".repeat(300)}`);
+    expect(getOptimisticError(e)).toEqual({
+      code: "other",
       name: "Error",
       message: "no route found",
     });
@@ -273,21 +274,18 @@ describe("getOptimisticError", () => {
   it("appends the name and first line of the direct cause to other", () => {
     const cause = new Error("no route found\nUSDC -> WETH");
     cause.name = "RouterError";
-    const e = new BaseError("cant preview full liquidation", {
+    const e = new BaseError("router failed", {
       cause: new BaseError("wrapper", { cause }),
     });
-    expect(getOptimisticError(e, { step: "preview" })).toEqual({
+    expect(getOptimisticError(e)).toEqual({
       code: "other",
-      step: "preview",
       name: "BaseError",
-      message: "cant preview full liquidation: BaseError: wrapper",
+      message: "router failed: BaseError: wrapper",
     });
     expect(
-      getOptimisticError(
-        new BaseError("cant preview full liquidation", { cause }),
-      ),
+      getOptimisticError(new BaseError("router failed", { cause })),
     ).toMatchObject({
-      message: "cant preview full liquidation: RouterError: no route found",
+      message: "router failed: RouterError: no route found",
     });
   });
 
@@ -301,7 +299,7 @@ describe("getOptimisticError", () => {
 
   it("caps the message of other at 200 characters", () => {
     const result = getOptimisticError(new Error("x".repeat(300)));
-    expect(result).toMatchObject({ code: "other", step: undefined });
+    expect(result).toMatchObject({ code: "other" });
     if (result.code !== "other") {
       throw new Error("expected other");
     }

@@ -9,7 +9,7 @@ export default class LiquidationStrategyPartial extends LiquidationStrategyParti
     return "partial";
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
     snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"partial">> {
