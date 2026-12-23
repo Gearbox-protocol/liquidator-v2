@@ -144,7 +144,7 @@ export function marketCheck(
       account,
       marketBlocked: false,
       summary: "check failed: boom",
-      error: "boom",
+      failure: { message: "boom" },
     };
   }
   return {

@@ -90,7 +90,7 @@ export class ExecutionAnalyzer {
     );
 
     this.logger.info(
-      `${role} role: ${accountFindings.length} account findings, ${unverified.length} of them unverified, ${trackFindings.length} failed tracks`,
+      `${role} role: ${accountFindings.length} account findings, ${unverified.length} of them unverified, ${trackFindings.length} failed liquidators`,
     );
     return [...accountFindings, ...trackFindings, ...exemptionFindings];
   }

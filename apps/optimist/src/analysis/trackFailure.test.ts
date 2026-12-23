@@ -38,33 +38,86 @@ const HEALTHY_REPORT = executionReport(STATE, {
   results: [optimisticResult(ACC_1, "full")],
 });
 
+const SCAN_FAILED = "Failed to scan credit accounts: RPC request timed out";
+const SETUP_TIMED_OUT =
+  "Timed out waiting for confirmation of zeroing collateral LTs";
+
 describe("trackFailure", () => {
   it.each<[string, Partial<TrackReport>, string]>([
-    ["anvil exited", { anvil: exit(137) }, "anvil exited with code 137"],
+    ["anvil exited", { anvil: exit(137) }, "Anvil exited with code 137"],
     [
       "anvil was killed for memory",
       { anvil: exit(137, true) },
-      "anvil exited with code 137, out of memory",
+      "Anvil exited with code 137, out of memory",
     ],
     [
-      "liquidator exited with an error code",
-      { liquidator: exit(1) },
-      "liquidator exited with code 1",
+      "liquidator exited with an error code and no end record",
+      { liquidator: exit(1), finished: false },
+      "Liquidator exited with code 1",
     ],
     [
-      "optimist failed to run the track",
-      { error: "failed to pull docker image" },
-      "failed to pull docker image",
+      "setup timed out before the liquidator started",
+      {
+        failure: { message: SETUP_TIMED_OUT },
+        liquidator: undefined,
+        finished: false,
+      },
+      SETUP_TIMED_OUT,
     ],
     [
-      "liquidator terminated with an error",
-      { liquidatorError: "out of gas" },
-      "liquidator failed: out of gas",
+      "degen NFT mint reverted",
+      {
+        failure: {
+          message: "Failed to mint the degen NFT: transaction reverted",
+        },
+        liquidator: undefined,
+        finished: false,
+      },
+      "Failed to mint the degen NFT: transaction reverted",
     ],
     [
-      "liquidator did not finish",
+      "liquidator crashed at startup with exit 1",
+      {
+        liquidatorFailure: { message: SCAN_FAILED },
+        liquidator: exit(1),
+        finished: false,
+      },
+      `${SCAN_FAILED} (liquidator exited with code 1)`,
+    ],
+    [
+      "liquidator registration failed with exit 1",
+      {
+        liquidatorFailure: {
+          message:
+            "Failed to deploy Aave V310: deployment transaction reverted",
+        },
+        liquidator: exit(1),
+        finished: false,
+      },
+      "Failed to deploy Aave V310: deployment transaction reverted (liquidator exited with code 1)",
+    ],
+    [
+      "liquidator terminated with a failure and exit 0",
+      { liquidatorFailure: { message: SCAN_FAILED }, finished: false },
+      SCAN_FAILED,
+    ],
+    [
+      "liquidator wrote malformed output",
+      { failure: { message: "Invalid liquidator output on line 4" } },
+      "Invalid liquidator output on line 4",
+    ],
+    [
+      "liquidator produced no results file",
+      {
+        failure: { message: "Liquidator produced no results file" },
+        finished: false,
+      },
+      "Liquidator produced no results file",
+    ],
+    [
+      "liquidator wrote no end record",
       { finished: false },
-      "liquidator did not finish",
+      "Liquidator did not finish",
     ],
   ])("%s", (_, fields, expected) => {
     expect(
@@ -77,7 +130,7 @@ describe("trackFailure", () => {
     ["no start record", { queued: undefined, notApplicable: undefined }],
   ])("reports a finished track with %s", (_, fields) => {
     expect(trackFailure(REPORT, healthy(fields))).toBe(
-      `scanned no accounts, expected ${ACCOUNTS.length}`,
+      `Liquidator scanned no accounts, expected ${ACCOUNTS.length}`,
     );
   });
 
@@ -114,22 +167,24 @@ describe("trackFailure", () => {
       queued: undefined,
       anvil: exit(124),
       liquidator: exit(1),
-      error: "track error",
-      liquidatorError: "liquidator error",
+      failure: { message: "Failed to read the liquidator results file: EIO" },
+      liquidatorFailure: { message: SCAN_FAILED },
       finished: false,
     };
     expect(trackFailure(REPORT, healthy(everything))).toBe(
-      "anvil exited with code 124",
+      "Anvil exited with code 124",
     );
     expect(
       trackFailure(REPORT, healthy({ ...everything, anvil: undefined })),
-    ).toBe("liquidator exited with code 1");
+    ).toBe(
+      "Failed to read the liquidator results file: EIO (liquidator exited with code 1)",
+    );
     expect(
       trackFailure(
         REPORT,
-        healthy({ ...everything, anvil: undefined, liquidator: exit(0) }),
+        healthy({ ...everything, anvil: undefined, failure: undefined }),
       ),
-    ).toBe("track error");
+    ).toBe(`${SCAN_FAILED} (liquidator exited with code 1)`);
     expect(
       trackFailure(
         REPORT,
@@ -137,10 +192,10 @@ describe("trackFailure", () => {
           ...everything,
           anvil: undefined,
           liquidator: undefined,
-          error: undefined,
+          failure: undefined,
         }),
       ),
-    ).toBe("liquidator failed: liquidator error");
+    ).toBe(SCAN_FAILED);
   });
 
   it("says how many queued accounts the track attempted", () => {
@@ -156,7 +211,37 @@ describe("trackFailure", () => {
       finished: false,
     });
     expect(trackFailure(report, track)).toBe(
-      "anvil exited with code 137, 1 of 3 accounts attempted",
+      "Anvil exited with code 137, 1 of 3 accounts attempted",
     );
+  });
+
+  it("puts the reason before the exit code and the count of a partially completed run", () => {
+    const report = executionReport(STATE, {
+      results: [optimisticResult(ACC_1, "full")],
+    });
+    const track = healthy({
+      queued: [ACC_1.creditAccount, ACC_2.creditAccount, ACC_3.creditAccount],
+      liquidatorFailure: { message: SCAN_FAILED },
+      liquidator: exit(1),
+      finished: false,
+    });
+    expect(trackFailure(report, track)).toBe(
+      `${SCAN_FAILED} (liquidator exited with code 1), 1 of 3 accounts attempted`,
+    );
+  });
+
+  it("never says track in a reason", () => {
+    const reasons = [
+      { anvil: exit(137, true) },
+      { liquidator: exit(1) },
+      { finished: false },
+      { failure: { message: SETUP_TIMED_OUT } },
+      { liquidatorFailure: { message: SCAN_FAILED }, liquidator: exit(1) },
+      { queued: [], notApplicable: [] },
+    ].map(fields => trackFailure(REPORT, healthy(fields)));
+    for (const reason of reasons) {
+      expect(reason).toBeDefined();
+      expect(reason).not.toMatch(/\btracks?\b/i);
+    }
   });
 });

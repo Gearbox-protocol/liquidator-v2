@@ -239,35 +239,60 @@ describe("formatFinding", () => {
     },
   );
 
-  it("renders track-failed with the track name", () => {
+  it("renders track-failed with the display name", () => {
     const finding: Finding = {
       type: "track-failed",
       severe: true,
       trackId: "partial",
-      reason: "anvil exited with code 137, 36 of 120 accounts attempted",
+      reason: "Anvil exited with code 137, 36 of 120 accounts attempted",
     };
     expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
-      "TS Partial: anvil exited with code 137, 36 of 120 accounts attempted",
+      "TS Partial: Anvil exited with code 137, 36 of 120 accounts attempted",
     );
   });
 
-  it("shows a track id that cannot be resolved as is", () => {
+  it("names an id that cannot be resolved as an unknown liquidation mode", () => {
     const finding: Finding = {
       type: "track-failed",
       severe: true,
-      trackId: "ghost",
-      reason: "liquidator did not finish",
+      trackId: "ghost_track",
+      reason: "Liquidator did not finish",
     };
-    expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
-      "ghost: liquidator did not finish",
-    );
+    const text = plain(formatFinding(finding, SDK, TRACKS));
+    expect(text).toBe("Unknown liquidation mode: Liquidator did not finish");
+    expect(text).not.toMatch(/\btracks?\b/i);
   });
+
+  it.each([
+    "Failed to start the Anvil container: failed to pull docker image ghcr.io/foundry-rs/foundry:stable: toomanyrequests",
+    "Anvil fork is not ready: timed out while trying to get chain id",
+    "Timed out waiting for confirmation of zeroing collateral LTs",
+    "Failed to mint the degen NFT: transaction reverted",
+    "Failed to override the weETH loss-policy price feed on the fork: RPC request timed out",
+    "Failed to scan credit accounts: RPC request timed out (liquidator exited with code 1), 0 of 12 accounts attempted",
+    "Liquidator produced no results file",
+    "Invalid liquidator output on line 4",
+    "Liquidator did not finish",
+  ])(
+    "renders the setup or exit failure '%s' without internal terms",
+    reason => {
+      const finding: Finding = {
+        type: "track-failed",
+        severe: true,
+        trackId: "full",
+        reason,
+      };
+      const text = plain(formatFinding(finding, SDK, TRACKS));
+      expect(text).toBe(`TS Full: ${reason}`);
+      expect(text).not.toMatch(/\btracks?\b/i);
+    },
+  );
 
   it("renders whitelist-unavailable", () => {
     const finding: Finding = {
       type: "whitelist-unavailable",
       severe: true,
-      error: "Request failed with status code 503",
+      failure: { message: "Request failed with status code 503" },
     };
     expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
       "Whitelist unavailable: Request failed with status code 503",

@@ -1,6 +1,7 @@
 import type { Address } from "viem";
 
 import type { FailureReason } from "./failureReason.js";
+import type { Failure } from "./optimist.js";
 import type { TrackRole } from "./report.js";
 
 /**
@@ -62,7 +63,10 @@ export interface TrackFailedFinding extends FindingBase {
   type: "track-failed";
   /** Id of the track, as in `report.tracks` */
   trackId: string;
-  /** From `trackFailure`, e.g. `anvil exited with code 137, 36 of 120 accounts attempted` */
+  /**
+   * From `trackFailure`, the reason first, e.g.
+   * `Failed to scan credit accounts: RPC request timed out (liquidator exited with code 1), 0 of 120 accounts attempted`
+   */
   reason: string;
 }
 
@@ -71,8 +75,8 @@ export interface TrackFailedFinding extends FindingBase {
  */
 export interface WhitelistUnavailableFinding extends FindingBase {
   type: "whitelist-unavailable";
-  /** `ExecutionReport.whitelistError` */
-  error: string;
+  /** `ExecutionReport.whitelistFailure` */
+  failure: Failure;
 }
 
 /**
@@ -80,7 +84,7 @@ export interface WhitelistUnavailableFinding extends FindingBase {
  */
 export interface MarketChecksFailedFinding extends FindingBase {
   type: "market-checks-failed";
-  /** Number of accounts with a check result that has `error` */
+  /** Number of accounts with a check result that has `failure` */
   accounts: number;
   /** Ids of the checks that threw, e.g. `midas-mf-one-liquidity` */
   checks: string[];

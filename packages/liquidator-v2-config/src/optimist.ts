@@ -584,10 +584,11 @@ export interface OptimisticResultRecord<N extends Numberish = Numberish> {
 export interface OptimisticEndRecord {
   type: "end";
   /**
-   * Error that terminated the liquidator, from its top-level error handlers.
+   * What terminated the liquidator, from its top-level error handlers,
+   * e.g. `Failed to scan credit accounts: RPC request timed out`.
    * Absent when every queued account was attempted
    */
-  error?: string;
+  failure?: Failure;
 }
 
 /**

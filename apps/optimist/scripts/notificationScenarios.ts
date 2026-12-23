@@ -34,7 +34,7 @@ export interface ScenarioContext {
 }
 
 export interface ScenarioReport {
-  /** Report fields the scenario sets: tracks, results, whitelist, whitelistError, marketChecks */
+  /** Report fields the scenario sets: tracks, results, whitelist, whitelistFailure, marketChecks */
   report: Partial<ExecutionReport>;
   /** Findings of the two execution checks, which are not run here */
   executionFindings?: Finding[];
@@ -578,15 +578,15 @@ function dieBeforeStart(
   });
 }
 
-function midasCheck(account: Address, error?: string): MarketCheckResult {
-  if (error) {
+function midasCheck(account: Address, failure?: string): MarketCheckResult {
+  if (failure) {
     return {
       check: MIDAS_CHECK,
       title: MIDAS_CHECK,
       account,
       marketBlocked: false,
-      summary: `check failed: ${error}`,
-      error,
+      summary: `check failed: ${failure}`,
+      failure: { message: failure },
     };
   }
   return {
@@ -854,8 +854,10 @@ export const SCENARIOS: Scenario[] = [
     build: ctx => {
       const run = realRun(ctx);
       dieBeforeStart(run, "partial", {
-        error:
-          "failed to pull docker image ghcr.io/gearbox-protocol/liquidator-v2:11.10.1: toomanyrequests",
+        failure: {
+          message:
+            "Failed to start the liquidator container: failed to pull docker image ghcr.io/gearbox-protocol/liquidator-v2:11.10.1: toomanyrequests",
+        },
       });
       dieBeforeStart(run, "deleverage", {
         anvil: exit(137),
@@ -867,17 +869,56 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "all-tracks-dead",
     description:
-      "every service track dies a different way without a single result",
+      "every service liquidator dies a different way without a single result",
     build: ctx => {
       const run = realRun(ctx);
       dieBeforeStart(run, "full", { anvil: exit(124), liquidator: exit(137) });
-      dieBeforeStart(run, "loss_policy", { liquidator: exit(1) });
+      dieBeforeStart(run, "loss_policy", {
+        liquidator: exit(1),
+        liquidatorFailure: {
+          message: "Failed to attach the SDK: RPC request timed out",
+        },
+      });
       Object.assign(track(run, "rwa"), { queued: [], notApplicable: [] });
       dieAfter(run, "partial", 0, {
-        liquidatorError:
-          "HttpRequestError: HTTP request failed. Status: 429 URL: http://anvil:8545",
+        liquidator: exit(1),
+        liquidatorFailure: {
+          message:
+            "Failed to scan credit accounts: HTTP request failed with status 429",
+        },
       });
       dieAfter(run, "deleverage", 0, {});
+      return { report: run };
+    },
+  },
+  {
+    id: "zero-lt-timeout",
+    description:
+      "Partial's fork times out zeroing collateral LTs before its liquidator starts: mF-ONE accounts are not verified",
+    build: ctx => {
+      const run = realRun(ctx);
+      dieBeforeStart(run, "partial", {
+        failure: {
+          message:
+            "Timed out waiting for confirmation of zeroing collateral LTs",
+        },
+      });
+      return { report: run };
+    },
+  },
+  {
+    id: "results-unreadable",
+    description:
+      "Deleverage writes no results file and Partial writes a malformed line after 20 accounts",
+    build: ctx => {
+      const run = realRun(ctx);
+      dieBeforeStart(run, "deleverage", {
+        liquidator: exit(0),
+        failure: { message: "Liquidator produced no results file" },
+      });
+      dieAfter(run, "partial", 20, {
+        failure: { message: "Invalid liquidator output on line 22" },
+      });
       return { report: run };
     },
   },
@@ -889,7 +930,7 @@ export const SCENARIOS: Scenario[] = [
       report: {
         ...realRun(ctx),
         whitelist: [],
-        whitelistError: "Request failed with status code 503",
+        whitelistFailure: { message: "Request failed with status code 503" },
       },
     }),
   },

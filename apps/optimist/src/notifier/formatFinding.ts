@@ -122,7 +122,7 @@ function formatTrackFailedFinding(
 function formatWhitelistUnavailableFinding(
   finding: WhitelistUnavailableFinding,
 ): Markdown {
-  return md`Whitelist unavailable: ${finding.error}`;
+  return md`Whitelist unavailable: ${finding.failure.message}`;
 }
 
 function formatMarketChecksFailedFinding(
@@ -199,10 +199,11 @@ export function countNoun(n: number, noun: string): string {
 }
 
 /**
- * Name of the track, or its id when the report has no such track
+ * Display name of the liquidation mode, e.g. `Partial`. The id is internal, so it is not shown
+ * when the report has no such track
  */
 function trackName(trackId: string, tracks: TrackReport[]): string {
-  return tracks.find(t => t.id === trackId)?.name ?? trackId;
+  return tracks.find(t => t.id === trackId)?.name ?? "Unknown liquidation mode";
 }
 
 /**

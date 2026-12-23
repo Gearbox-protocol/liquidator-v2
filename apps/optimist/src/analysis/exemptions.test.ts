@@ -94,14 +94,14 @@ describe("whitelistExemption", () => {
     const exemption = whitelistExemption(
       executionReport(STATE, {
         whitelist: [],
-        whitelistError: "Request failed with status code 503",
+        whitelistFailure: { message: "Request failed with status code 503" },
       }),
     );
     expect(exemption.check(accountTracks(ACCOUNT))).toBe("unknown");
     expect(exemption.unavailable?.(true)).toEqual({
       type: "whitelist-unavailable",
       severe: true,
-      error: "Request failed with status code 503",
+      failure: { message: "Request failed with status code 503" },
     });
   });
 });

@@ -57,11 +57,11 @@ function expected(
 }
 
 describe("getSummary", () => {
-  it("is alert with the error and zero counts when the run crashed", () => {
+  it("is alert with the failure message and zero counts when the run crashed", () => {
     const summary = getSummary(
       reportWith(
         [{ role: "service", findings: [accountFinding("failed-account", 0)] }],
-        { error: "boom" },
+        { failure: { message: "boom" } },
       ),
     );
     expect(summary).toEqual(

@@ -11,6 +11,7 @@ import "./services/notifier/index.js";
 
 import { setTimeout } from "node:timers/promises";
 
+import { LiquidatorError } from "@gearbox-protocol/cli-utils";
 import {
   secretsManagerProxy,
   ssmManagerProxy,
@@ -41,12 +42,15 @@ const logger = DI.create(DI.Logger, "App");
 let optimisticOutput: IOptimisticOutputWriter | undefined;
 
 /**
- * Appends the end record with the error that terminates the liquidator.
+ * Appends the end record with the failure that terminates the liquidator.
  * A crash before the config is parsed has nowhere to write
  */
 async function appendEndRecord(e: unknown): Promise<void> {
   try {
-    await optimisticOutput?.append({ type: "end", error: `${e}` });
+    await optimisticOutput?.append({
+      type: "end",
+      failure: { message: LiquidatorError.describe(e) },
+    });
   } catch (err) {
     logger.error(err);
   }
