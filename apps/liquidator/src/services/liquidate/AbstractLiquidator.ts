@@ -73,13 +73,9 @@ export default abstract class AbstractLiquidator<TConfig extends CommonSchema> {
       account: acc.creditAccount,
       balancesBefore: filterDustUSD({ account: acc, sdk: this.sdk }),
       hfBefore: BigInt(acc.healthFactor),
-      balancesAfter: {},
-      hfAfter: 0n,
       gasUsed: 0n,
       calls: [],
       callsHuman: [],
-      liquidatorPremium: 0n,
-      gasCost: 0n,
       strategy: "none",
       trackId: "none",
     };

@@ -446,15 +446,17 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
    * Realized change in the premium receiver's underlying token balance across the
    * liquidation tx (`underlyingAfter - underlyingBefore`). This is the underlying
    * the liquidator actually pocketed. Measured (not estimated).
+   * Absent when the liquidation failed or this could not be measured
    */
-  liquidatorPremium: N;
+  liquidatorPremium?: N;
   /**
    * Native token (ETH) spent by the executor across the real liquidation tx
    * (`ethBefore - ethAfter`), stored as a positive value. In practice this is the
    * gas paid, since the liquidation premium is received in the underlying token
    * rather than in native token (no underlying->native swap happens here).
+   * Absent when the liquidation failed or this could not be measured
    */
-  gasCost: N;
+  gasCost?: N;
   /**
    * How much time it took to liquidate this account (ms)
    */
@@ -470,21 +472,31 @@ export interface OptimisticResultBase<N extends Numberish = Numberish> {
    */
   balancesBefore: Record<Address, N>;
   /**
-   * Token after (partial) liquidation
+   * Token after (partial) liquidation.
+   * Absent when the liquidation failed or the account could not be read after it
    */
-  balancesAfter: Record<Address, N>;
+  balancesAfter?: Record<Address, N>;
   /**
    * Health factor before liquidation
    */
   hfBefore: N;
   /**
-   * Health factor after (partial) liquidation
+   * Health factor after (partial) liquidation.
+   * Absent when the liquidation failed or the account could not be read after it
    */
-  hfAfter: N;
+  hfAfter?: N;
   /**
-   * Why the account was not liquidated. Absent when the liquidation succeeded
+   * Why the account was not liquidated. Absent when the liquidation succeeded,
+   * even if it could not be measured afterwards
    */
   failure?: LiquidationFailure;
+  /**
+   * The liquidation succeeded, but reading what it changed failed,
+   * e.g. `Liquidation succeeded, but measuring the liquidation failed: RPC request timed out`.
+   * The values read before the failure are present, the rest are absent.
+   * Never set together with {@link failure}
+   */
+  measurementFailure?: Failure;
   /**
    * In case of error, name of the cast json trace file: `<credit account>_<suffix>.json`, where suffix is
    * `TRACE_FILE_SUFFIX` (the track id in optimist) or random

@@ -3,6 +3,7 @@ import type {
   LiquidationFailure,
   MarketCheckResult,
   OptimisticResult,
+  OptimisticResultBase,
   TrackReport,
   TypedSDKState,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -106,13 +107,15 @@ export function trackReport(
 
 /**
  * Result of a full liquidation of the account on the track. Succeeded unless `failure` is given.
- * Balances before are the account's balances in the fixture state
+ * Balances before are the account's balances in the fixture state; what was measured after
+ * the liquidation is absent unless `fields` sets it
  */
 export function optimisticResult(
   ca: CreditAccountData,
   trackId: string,
   failure?: LiquidationFailure,
-): OptimisticResult {
+  fields: Partial<OptimisticResultBase<bigint>> = {},
+): OptimisticResult<bigint> {
   return {
     strategy: "full",
     trackId,
@@ -120,15 +123,12 @@ export function optimisticResult(
     borrower: ca.owner,
     account: ca.creditAccount,
     gasUsed: 0n,
-    liquidatorPremium: 0n,
-    gasCost: 0n,
     balancesBefore: Object.fromEntries(
       ca.tokens.map(t => [t.token, t.balance]),
     ),
-    balancesAfter: {},
     hfBefore: ca.healthFactor,
-    hfAfter: 0n,
     failure,
+    ...fields,
   };
 }
 

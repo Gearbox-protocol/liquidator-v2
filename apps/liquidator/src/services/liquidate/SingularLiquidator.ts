@@ -25,6 +25,7 @@ import {
   ExecuteLiquidationError,
   type ExplainedLiquidation,
   getLiquidationFailure,
+  MeasurementError,
   ReadBalancesError,
 } from "../../errors/index.js";
 import { LoggerFactory } from "../../log/index.js";
@@ -349,26 +350,38 @@ export default class SingularLiquidator
       this.logger.debug(
         `Liquidation tx receipt: hash=${receipt.transactionHash}, status=${receipt.status}, gas=${receipt.cumulativeGasUsed.toString()}`,
       );
-      const caAfter = await this.sdk.accounts.getCreditAccountData(
-        acc.creditAccount,
-      );
-      if (!caAfter) {
-        throw new Error(
-          `account ${acc.creditAccount} not found after liquidation`,
+      // the liquidation has succeeded: a failed read below is a measurement failure, never `failure`
+      // each read stores its values at once, so they are kept if a later read fails
+      try {
+        const caAfter = await this.sdk.accounts.getCreditAccountData(
+          acc.creditAccount,
         );
+        if (!caAfter) {
+          throw new Error("credit account not found");
+        }
+        result.hfAfter = caAfter.healthFactor;
+        const balancesAfter = filterDustUSD({
+          account: caAfter,
+          sdk: this.sdk,
+        });
+        result.balancesAfter = balancesAfter;
+        this.#logBalancesChange(result.balancesBefore, balancesAfter);
+
+        const liquidatorBalances = await this.#getBalances(
+          acc.underlying,
+          strategy.premiumReceiver,
+        );
+        result.liquidatorPremium =
+          liquidatorBalances.underlying - balanceBefore.underlying;
+        result.gasCost = balanceBefore.eth - liquidatorBalances.eth;
+
+        const outcome = await strategy.collectOutcome?.(ca, preview, receipt);
+        Object.assign(result, { outcome });
+      } catch (e) {
+        const error = new MeasurementError(e);
+        result.measurementFailure = { message: error.message };
+        this.logger.warn(error, error.message);
       }
-      const balancesAfter = await this.#getBalances(
-        acc.underlying,
-        strategy.premiumReceiver,
-      );
-      const outcome = await strategy.collectOutcome?.(ca, preview, receipt);
-      Object.assign(result, { outcome });
-      result.balancesAfter = filterDustUSD({ account: caAfter, sdk: this.sdk });
-      result.hfAfter = caAfter.healthFactor;
-      result.liquidatorPremium =
-        balancesAfter.underlying - balanceBefore.underlying;
-      result.gasCost = balanceBefore.eth - balancesAfter.eth;
-      this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
     } catch (e) {
       // the trace must be captured before the fork is restored
       const explained = await this.#explainOptimistic(e, acc.creditAccount);

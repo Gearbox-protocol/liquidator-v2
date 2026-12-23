@@ -13,6 +13,7 @@ export * from "./isRevertedWith.js";
 export * from "./LiquidationLifecycleError.js";
 export * from "./LiquidationSkippedError.js";
 export * from "./LowerThresholdsError.js";
+export * from "./MeasurementError.js";
 export * from "./PrepareLiquidationError.js";
 export * from "./PreviewLiquidationError.js";
 export * from "./ReadAllowanceError.js";
