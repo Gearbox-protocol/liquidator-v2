@@ -52,7 +52,7 @@ function revertedCallSummary({
  */
 export function formatFailureReason(
   { reason, origin }: FailureReason,
-  maxLength = Number.POSITIVE_INFINITY,
+  maxLength = MAX_REASON_LENGTH,
 ): string {
   const suffix = origin ? ` (origin: ${origin})` : "";
   const line = `${reason}${suffix}`;

@@ -2,7 +2,6 @@ import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
   failureReason,
   formatFailureReason,
-  MAX_REASON_LENGTH,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
   type CreditAccountData,
@@ -37,10 +36,7 @@ export class LiquidationErrorNotification
     super(sdk, ca);
     this.#strategyName = strategyName;
     const { reason, origin } = failureReason(explained.failure);
-    this.#error = formatFailureReason(
-      { reason: censor(reason), origin },
-      MAX_REASON_LENGTH,
-    );
+    this.#error = formatFailureReason({ reason: censor(reason), origin });
     this.#callsHuman = callsHuman;
     this.#whitelistReason = whitelistReason;
     this.#txHash = explained.txHash;

@@ -1,5 +1,9 @@
 import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
 import {
+  type Failure,
+  formatFailureReason,
+} from "@gearbox-protocol/liquidator-v2-config";
+import {
   etherscanUrl,
   type OnchainSDK,
   SDKConstruct,
@@ -7,29 +11,36 @@ import {
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
 import type { Address } from "viem";
 
+/**
+ * Credit manager that a liquidator contract failed to register, and why
+ */
+export interface RegistrationFailure extends Failure {
+  creditManager: Address;
+}
+
 export interface ContractFailedRegistrations {
   /**
    * Name of the liquidator contract, e.g. `Aave V310`
    */
   name: string;
   address: Address;
-  creditManagers: Address[];
+  failures: RegistrationFailure[];
 }
 
 export class RegistrationFailedNotification
   extends SDKConstruct
   implements IDedupableNotification
 {
-  readonly #failures: ContractFailedRegistrations[];
+  readonly #contracts: ContractFailedRegistrations[];
 
-  constructor(sdk: OnchainSDK, failures: ContractFailedRegistrations[]) {
+  constructor(sdk: OnchainSDK, contracts: ContractFailedRegistrations[]) {
     super(sdk);
-    this.#failures = failures;
+    this.#contracts = contracts;
   }
 
   get #header(): string {
-    const count = this.#failures.reduce(
-      (sum, f) => sum + f.creditManagers.length,
+    const count = this.#contracts.reduce(
+      (sum, c) => sum + c.failures.length,
       0,
     );
     const noun = count === 1 ? "credit manager" : "credit managers";
@@ -38,11 +49,14 @@ export class RegistrationFailedNotification
 
   public get plain(): string {
     const lines = [this.#header];
-    for (const { name, address, creditManagers } of this.#failures) {
+    for (const { name, address, failures } of this.#contracts) {
       lines.push(`${name} (${address}):`);
-      for (const cm of creditManagers) {
-        const label = this.#label(cm);
-        lines.push(label ? `- ${label} (${cm})` : `- ${cm}`);
+      for (const { creditManager, message } of failures) {
+        const label = this.#label(creditManager);
+        lines.push(
+          label ? `- ${label} (${creditManager})` : `- ${creditManager}`,
+          `  ${this.#reason(message)}`,
+        );
       }
     }
     return lines.join("\n");
@@ -50,16 +64,23 @@ export class RegistrationFailedNotification
 
   public get md(): Markdown {
     const lines: Markdown[] = [md`${this.#header}`];
-    for (const { name, address, creditManagers } of this.#failures) {
+    for (const { name, address, failures } of this.#contracts) {
       lines.push(md`${name} (${this.#link(address)}):`);
-      for (const cm of creditManagers) {
-        const label = this.#label(cm);
+      for (const { creditManager, message } of failures) {
+        const label = this.#label(creditManager);
         lines.push(
-          label ? md`- ${label} (${this.#link(cm)})` : md`- ${this.#link(cm)}`,
+          label
+            ? md`- ${label} (${this.#link(creditManager)})`
+            : md`- ${this.#link(creditManager)}`,
+          md`  ${this.#reason(message)}`,
         );
       }
     }
     return md.join(lines, "\n");
+  }
+
+  #reason(message: string): string {
+    return formatFailureReason({ reason: message });
   }
 
   /**

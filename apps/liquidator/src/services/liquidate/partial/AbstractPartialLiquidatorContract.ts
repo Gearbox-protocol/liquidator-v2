@@ -6,6 +6,7 @@ import {
 } from "@gearbox-protocol/cli-utils";
 import type {
   DeleverageLiquidatorSchema,
+  Failure,
   PartialLiquidatorSchema,
   PartialStrategyPreview,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -35,12 +36,14 @@ import {
 import type { Address } from "viem";
 import { decodeAbiParameters, erc20Abi, isAddressEqual, parseAbi } from "viem";
 import { DI } from "../../../di.js";
+import { RegisterCreditManagerError } from "../../../errors/index.js";
 import type { ILogger } from "../../../log/index.js";
 import type {
   CreditAccountWhitelist,
   WhitelistItem,
 } from "../../CreditAccountWhitelist.js";
 import type DeleverageService from "../../DeleverageService.js";
+import type { RegistrationFailure } from "../../notifier/index.js";
 import { DeployableContract } from "../DeployableContract.js";
 import type { LiquidationRequest } from "../types.js";
 import type {
@@ -66,7 +69,10 @@ interface ServedCreditManager {
    * Registration in the contract is needed and was not attempted yet
    */
   pending: boolean;
-  registrationFailed: boolean;
+  /**
+   * Why the registration failed; it is not retried until restart
+   */
+  failure?: Failure;
 }
 
 export abstract class AbstractPartialLiquidatorContract
@@ -112,14 +118,13 @@ export abstract class AbstractPartialLiquidatorContract
       suite: cm,
       conversionAccount: ADDRESS_0X0,
       pending,
-      registrationFailed: false,
     });
     if (pending) {
       this.logger.debug(`queued credit manager ${name} (${address})`);
     }
   }
 
-  public async syncState(): Promise<Address[]> {
+  public async syncState(): Promise<RegistrationFailure[]> {
     if (!(await this.ensureDeployed())) {
       return [];
     }
@@ -137,7 +142,7 @@ export abstract class AbstractPartialLiquidatorContract
       creditManagers: this.#creditManagers.values().map(cm => {
         const { address } = cm.suite.creditManager;
         let status: HealthStatusCode = "healthy";
-        if (this.#registrationFailed(cm)) {
+        if (this.#registrationFailure(cm)) {
           status = this.#whitelistItem(address) ? "warning" : "alert";
         }
         return {
@@ -154,9 +159,9 @@ export abstract class AbstractPartialLiquidatorContract
   /**
    * Registers credit manager addresses in liquidator contract if necessary
    * Can be called multiple times, each time processes pending credit managers
-   * @returns addresses of processed credit managers whose registration failed and that are not whitelisted
+   * @returns processed credit managers whose registration failed and that are not whitelisted
    */
-  protected async configure(): Promise<Address[]> {
+  protected async configure(): Promise<RegistrationFailure[]> {
     const pending = this.#creditManagers.values().filter(cm => cm.pending);
     if (pending.length === 0) {
       return [];
@@ -169,7 +174,7 @@ export abstract class AbstractPartialLiquidatorContract
     });
     this.logger.debug(`loaded ${accounts.length} liquidator credit accounts`);
 
-    const failed: Address[] = [];
+    const failed: RegistrationFailure[] = [];
     for (const [i, cm] of pending.entries()) {
       const { address, name } = cm.suite.creditManager;
       cm.conversionAccount = accounts[i];
@@ -187,16 +192,17 @@ export abstract class AbstractPartialLiquidatorContract
         // now greenlist conversion account for mGLOBAL
         await this.#workaroundMGLOBAL(cm.suite);
       } catch (e) {
-        cm.registrationFailed = true;
+        cm.failure = { message: LiquidatorError.describe(e) };
         this.logger.error(
-          { tag: "deploy" },
-          `failed to configure ${name} in ${this.name} (${this.address}): ${e}`,
+          { tag: "deploy", err: e, contract: this.address },
+          cm.failure.message,
         );
       } finally {
         cm.pending = false;
       }
-      if (this.#registrationFailed(cm) && !this.#whitelistItem(address)) {
-        failed.push(address);
+      const failure = this.#registrationFailure(cm);
+      if (failure && !this.#whitelistItem(address)) {
+        failed.push({ creditManager: address, ...failure });
       }
     }
 
@@ -205,10 +211,10 @@ export abstract class AbstractPartialLiquidatorContract
   }
 
   /**
-   * Whether the credit manager has no conversion account because its registration failed
+   * Why the credit manager has no conversion account, `undefined` unless its registration failed
    */
-  #registrationFailed(cm: ServedCreditManager): boolean {
-    return cm.registrationFailed && cm.conversionAccount === ADDRESS_0X0;
+  #registrationFailure(cm: ServedCreditManager): Failure | undefined {
+    return cm.conversionAccount === ADDRESS_0X0 ? cm.failure : undefined;
   }
 
   #whitelistItem(address: Address): WhitelistItem | undefined {
@@ -283,8 +289,8 @@ export abstract class AbstractPartialLiquidatorContract
   }
 
   /**
-   * Approves opening on signature degen NFT if necessary, sends `registerCM` and records the outcome on the credit manager.
-   * A failed registration is logged and not retried until restart.
+   * Approves opening on signature degen NFT if necessary, sends `registerCM` and reads the conversion account it opened
+   * @throws {RegisterCreditManagerError}
    */
   async #registerCM(cm: ServedCreditManager): Promise<void> {
     const { address, name } = cm.suite.creditManager;
@@ -305,17 +311,12 @@ export abstract class AbstractPartialLiquidatorContract
       this.logger.debug(
         `registered credit manager ${name} (${address}) in tx ${receipt.transactionHash}`,
       );
-    } catch (e) {
-      cm.registrationFailed = true;
-      this.logger.error(
-        { tag: "deploy", err: e },
-        `failed to register ${name} in ${this.name} (${this.address}): ${LiquidatorError.describe(e)}`,
+      cm.conversionAccount = await this.client.pub.readContract(
+        this.#conversionAccount(address),
       );
-      return;
+    } catch (e) {
+      throw new RegisterCreditManagerError(address, name, this.name, e);
     }
-    cm.conversionAccount = await this.client.pub.readContract(
-      this.#conversionAccount(address),
-    );
     this.refreshAfter = 0;
     this.logger.info(
       { tag: "deploy" },

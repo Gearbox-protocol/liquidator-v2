@@ -140,29 +140,26 @@ describe("formatFailureReason", () => {
     ).toBe(`Simulating: reverted (origin: ${ORIGIN})`);
   });
 
-  it("does not cut without a limit", () => {
+  it("cuts at a given limit", () => {
     const reason = "x".repeat(500);
-    expect(formatFailureReason({ reason })).toBe(reason);
+    expect(formatFailureReason({ reason }, 10)).toBe(`${"x".repeat(9)}…`);
   });
 
   it("keeps a line of exactly the limit", () => {
     const reason = "x".repeat(MAX_REASON_LENGTH);
-    expect(formatFailureReason({ reason }, MAX_REASON_LENGTH)).toBe(reason);
+    expect(formatFailureReason({ reason })).toBe(reason);
   });
 
   it("cuts the end of a reason without an origin", () => {
     const reason = `Preparing for liquidation: ${"x".repeat(200)}`;
-    const line = formatFailureReason({ reason }, MAX_REASON_LENGTH);
+    const line = formatFailureReason({ reason });
     expect(line).toHaveLength(MAX_REASON_LENGTH);
     expect(line).toBe(`${reason.slice(0, MAX_REASON_LENGTH - 1)}…`);
   });
 
   it("cuts the reason and keeps the operation and the origin", () => {
     const reason = `Simulating liquidation: ${"x".repeat(200)}`;
-    const line = formatFailureReason(
-      { reason, origin: ORIGIN },
-      MAX_REASON_LENGTH,
-    );
+    const line = formatFailureReason({ reason, origin: ORIGIN });
     expect(line).toHaveLength(MAX_REASON_LENGTH);
     expect(line.startsWith("Simulating liquidation: x")).toBe(true);
     expect(line.endsWith(`… (origin: ${ORIGIN})`)).toBe(true);
@@ -171,7 +168,7 @@ describe("formatFailureReason", () => {
   it("cuts the whole line when the origin would take most of it", () => {
     const origin = `Token.transfer: ${"y".repeat(150)}`;
     const reason = "Simulating liquidation: reverted";
-    const line = formatFailureReason({ reason, origin }, MAX_REASON_LENGTH);
+    const line = formatFailureReason({ reason, origin });
     expect(line).toHaveLength(MAX_REASON_LENGTH);
     expect(line.startsWith(`${reason} (origin: Token.transfer`)).toBe(true);
     expect(line.endsWith("…")).toBe(true);

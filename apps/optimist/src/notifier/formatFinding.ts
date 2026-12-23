@@ -3,7 +3,6 @@ import {
   type Finding,
   formatFailureReason,
   type LiquidationDiscountFinding,
-  MAX_REASON_LENGTH,
   type MarketChecksFailedFinding,
   type MissingPermissionsFinding,
   type TrackFailedFinding,
@@ -153,7 +152,7 @@ function formatTrackFailure(
   failure: TrackFailure,
   tracks: TrackReport[],
 ): Markdown {
-  const reason = formatFailureReason(failure, MAX_REASON_LENGTH);
+  const reason = formatFailureReason(failure);
   if (failure.trackId === undefined) {
     return md`${reason}`;
   }
