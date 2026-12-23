@@ -21,6 +21,7 @@ import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
 import type {
   ILiquidationStrategy,
+  ISetupSnapshot,
   LiquidationRequest,
   MakeLiquidatableResult,
 } from "./types.js";
@@ -89,6 +90,7 @@ export default abstract class LiquidationStrategyFullBase<
 
   public abstract makeLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<K>>;
 
   public async preview(

@@ -1,6 +1,6 @@
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import LiquidationStrategyPartialBase from "./LiquidationStrategyPartialBase.js";
-import type { MakeLiquidatableResult } from "./types.js";
+import type { ISetupSnapshot, MakeLiquidatableResult } from "./types.js";
 
 export default class LiquidationStrategyPartial extends LiquidationStrategyPartialBase<"partial"> {
   public readonly kind = "partial" as const;
@@ -11,7 +11,8 @@ export default class LiquidationStrategyPartial extends LiquidationStrategyParti
 
   public async makeLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"partial">> {
-    return this.makePartialLiquidatable(ca);
+    return this.makePartialLiquidatable(ca, snapshot);
   }
 }

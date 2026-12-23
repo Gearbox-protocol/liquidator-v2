@@ -34,7 +34,6 @@ import { errorAbis } from "./abis.js";
 import { CastHome } from "./CastHome.js";
 import { getOptimisticError } from "./getOptimisticError.js";
 import { getRevertedCalls } from "./getRevertedCalls.js";
-import { PreDecodedError } from "./PreDecodedError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 import { traceFileName } from "./traceFileName.js";
 import { traceLabels } from "./traceLabels.js";
@@ -91,9 +90,6 @@ export class ErrorHandler {
     error: unknown,
     opts: ExplainOptions = {},
   ): Promise<ExplainedError> {
-    if (error instanceof PreDecodedError) {
-      return error.decoded;
-    }
     let text: ExplainedText;
     try {
       text = await this.#explain(error, opts);

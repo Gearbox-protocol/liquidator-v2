@@ -21,6 +21,7 @@ import {
 } from "./partial/index.js";
 import type {
   ILiquidationStrategy,
+  ISetupSnapshot,
   LiquidationRequest,
   LiquidatorContractsHealth,
   MakeLiquidatableResult,
@@ -78,6 +79,7 @@ export default abstract class LiquidationStrategyPartialBase<
 
   public abstract makeLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<K>>;
 
   /**
@@ -86,6 +88,7 @@ export default abstract class LiquidationStrategyPartialBase<
    */
   protected async makePartialLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<LoweredLTs> {
     if (!this.#liquidatorForCA(ca)) {
       throw new LiquidationSkippedError(
@@ -93,7 +96,7 @@ export default abstract class LiquidationStrategyPartialBase<
         "account's credit manager is not registered in partial liquidator",
       );
     }
-    return this.#lts.lower(ca, this.optimisticHF(ca));
+    return this.#lts.lower(ca, this.optimisticHF(ca), snapshot);
   }
 
   public async preview(

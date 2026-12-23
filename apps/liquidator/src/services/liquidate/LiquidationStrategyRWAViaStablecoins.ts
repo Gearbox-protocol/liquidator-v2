@@ -19,13 +19,12 @@ import {
 import { type Address, BaseError, encodeFunctionData, parseEther } from "viem";
 import { DI } from "../../di.js";
 import {
-  type ErrorHandler,
   errorAbis,
   LiquidationSkippedError,
-  PreDecodedError,
   TransactionRevertedError,
 } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
+import { withImpersonation } from "../../utils/withImpersonation.js";
 import type Client from "../Client.js";
 import AccountHelper from "./AccountHelper.js";
 import {
@@ -34,6 +33,7 @@ import {
 } from "./rwa/index.js";
 import type {
   ILiquidationStrategy,
+  ISetupSnapshot,
   LiquidationRequest,
   LiquidatorContractsHealth,
   MakeLiquidatableResult,
@@ -51,9 +51,6 @@ export default class LiquidationStrategyRWAViaStablecoins
 
   @DI.Inject(DI.Client)
   client!: Client;
-
-  @DI.Inject(DI.ErrorHandler)
-  errorHandler!: ErrorHandler;
 
   @Logger("RWAStrategy")
   logger!: ILogger;
@@ -93,6 +90,7 @@ export default class LiquidationStrategyRWAViaStablecoins
 
   public async makeLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"rwa-via-stablecoins">> {
     if (!this.config.optimistic) {
       throw new Error("makeLiquidatable only works in optimistic mode");
@@ -161,118 +159,108 @@ export default class LiquidationStrategyRWAViaStablecoins
       "investor for account",
     );
 
-    const snapshotId = await this.client.anvil.snapshot();
-    try {
-      // 1. Redeem all DSTokens via the factory multicall, impersonating the investor.
-      //    Reduce DSToken quota to 0 and increase phantom token quota
-      const redeemTx = factory.multicall(
-        ca.creditAccount,
-        [
-          {
-            target: cs.creditFacade.address,
-            callData: encodeFunctionData({
-              abi: iCreditFacadeMulticallV310Abi,
-              functionName: "updateQuota",
-              args: [phantomToken, (10n * dsQuota) / 9n, 0n],
-            }),
-          },
-          {
-            target: gatewayAdapter,
-            callData: encodeFunctionData({
-              abi: iSecuritizeRedemptionGatewayV311Abi,
-              functionName: "redeem",
-              args: [dsBalance, "0x"],
-            }),
-          },
-          {
-            target: cs.creditFacade.address,
-            callData: encodeFunctionData({
-              abi: iCreditFacadeMulticallV310Abi,
-              functionName: "updateQuota",
-              args: [dsToken, -dsQuota, 0n],
-            }),
-          },
-        ],
+    await snapshot.take();
+
+    // 1. Redeem all DSTokens via the factory multicall, impersonating the investor.
+    //    Reduce DSToken quota to 0 and increase phantom token quota
+    const redeemTx = factory.multicall(
+      ca.creditAccount,
+      [
         {
-          protocol: "securitize",
-          tokensToRegister: [],
-          signaturesToCache: [],
+          target: cs.creditFacade.address,
+          callData: encodeFunctionData({
+            abi: iCreditFacadeMulticallV310Abi,
+            functionName: "updateQuota",
+            args: [phantomToken, (10n * dsQuota) / 9n, 0n],
+          }),
         },
-      );
-      await this.client.anvil.impersonateAccount({ address: investor });
-      await this.client.anvil.setBalance({
-        address: investor,
-        value: parseEther("100000"),
-      });
-      const hash = await sendRawTx(this.client.anvil, {
-        account: investor,
-        tx: redeemTx,
-        gas: 30_000_000n,
-      });
-
-      const receipt = await this.client.anvil.waitForTransactionReceipt({
-        hash,
-      });
-      await this.client.anvil.stopImpersonatingAccount({ address: investor });
-      if (receipt.status === "reverted") {
-        throw new TransactionRevertedError(receipt);
-      }
-      this.logger.debug(
-        `redeemed ${this.sdk.tokensMeta.formatBN(dsToken, dsBalance, { symbol: true })} via ${this.sdk.labelAddress(gateway)} in tx ${hash}`,
-      );
-
-      // 2. Pick the redeemer that was just created (last unclaimed).
-      const redeemers = await this.client.pub.readContract({
-        abi: iSecuritizeRedemptionGatewayV311Abi,
-        address: gateway,
-        functionName: "getUnclaimedRedeemers",
-        args: [ca.creditAccount],
-      });
-      if (redeemers.length === 0) {
-        throw new Error(`no redeemers found for account ${ca.creditAccount}`);
-      }
-      const redeemer = redeemers[redeemers.length - 1];
-
-      // 3. Fund the redeemer with enough stablecoin to cover the discounted debt.
-      const amount =
-        2n *
-        ((totalDebt * PERCENTAGE_FACTOR) /
-          BigInt(cs.creditManager.liquidationDiscount));
-      await this.client.anvil.deal({
-        erc20: stable,
-        account: redeemer,
-        amount,
-      });
-      this.logger.debug(
-        `funded redeemer ${redeemer} with ${this.sdk.tokensMeta.formatBN(stable, amount, { symbol: true })}`,
-      );
-
-      // 4. Lower LTs to enable liquidation
-      await setLTZero(this.client.anvil, cs.state, this.logger);
-
-      const account = await this.sdk.accounts.getCreditAccountData(
-        ca.creditAccount,
-      );
-      if (!account) {
-        throw new Error(`account ${ca.creditAccount} not found after redeem`);
-      }
-      return {
-        account,
-        snapshotId,
-        setup: { redemptionGateway: gateway, investor },
-      };
-    } catch (e) {
-      // Save the foundry trace BEFORE reverting the snapshot
-      const decoded = await this.errorHandler.explain(e, {
-        saveTrace: true,
-        creditAccount: ca.creditAccount,
-        step: "make-liquidatable",
-      });
-      await this.client.anvil.revert({ id: snapshotId });
-      this.logger.error(e, "error in makeLiquidatable");
-
-      throw new PreDecodedError(e as Error, decoded);
+        {
+          target: gatewayAdapter,
+          callData: encodeFunctionData({
+            abi: iSecuritizeRedemptionGatewayV311Abi,
+            functionName: "redeem",
+            args: [dsBalance, "0x"],
+          }),
+        },
+        {
+          target: cs.creditFacade.address,
+          callData: encodeFunctionData({
+            abi: iCreditFacadeMulticallV310Abi,
+            functionName: "updateQuota",
+            args: [dsToken, -dsQuota, 0n],
+          }),
+        },
+      ],
+      {
+        protocol: "securitize",
+        tokensToRegister: [],
+        signaturesToCache: [],
+      },
+    );
+    const { anvil } = this.client;
+    const receipt = await withImpersonation(
+      anvil,
+      investor,
+      this.logger,
+      async () => {
+        await anvil.setBalance({
+          address: investor,
+          value: parseEther("100000"),
+        });
+        const hash = await sendRawTx(anvil, {
+          account: investor,
+          tx: redeemTx,
+          gas: 30_000_000n,
+        });
+        return anvil.waitForTransactionReceipt({ hash });
+      },
+    );
+    if (receipt.status === "reverted") {
+      throw new TransactionRevertedError(receipt);
     }
+    this.logger.debug(
+      `redeemed ${this.sdk.tokensMeta.formatBN(dsToken, dsBalance, { symbol: true })} via ${this.sdk.labelAddress(gateway)} in tx ${receipt.transactionHash}`,
+    );
+
+    // 2. Pick the redeemer that was just created (last unclaimed).
+    const redeemers = await this.client.pub.readContract({
+      abi: iSecuritizeRedemptionGatewayV311Abi,
+      address: gateway,
+      functionName: "getUnclaimedRedeemers",
+      args: [ca.creditAccount],
+    });
+    if (redeemers.length === 0) {
+      throw new Error(`no redeemers found for account ${ca.creditAccount}`);
+    }
+    const redeemer = redeemers[redeemers.length - 1];
+
+    // 3. Fund the redeemer with enough stablecoin to cover the discounted debt.
+    const amount =
+      2n *
+      ((totalDebt * PERCENTAGE_FACTOR) /
+        BigInt(cs.creditManager.liquidationDiscount));
+    await anvil.deal({
+      erc20: stable,
+      account: redeemer,
+      amount,
+    });
+    this.logger.debug(
+      `funded redeemer ${redeemer} with ${this.sdk.tokensMeta.formatBN(stable, amount, { symbol: true })}`,
+    );
+
+    // 4. Lower LTs to enable liquidation
+    await setLTZero(anvil, cs.state, this.logger);
+
+    const account = await this.sdk.accounts.getCreditAccountData(
+      ca.creditAccount,
+    );
+    if (!account) {
+      throw new Error(`account ${ca.creditAccount} not found after redeem`);
+    }
+    return {
+      account,
+      setup: { redemptionGateway: gateway, investor },
+    };
   }
 
   public async preview(ca: CreditAccountData): Promise<RwaStrategyPreview> {

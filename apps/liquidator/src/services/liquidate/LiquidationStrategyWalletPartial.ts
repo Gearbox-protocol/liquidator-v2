@@ -4,7 +4,7 @@ import { BaseError } from "viem";
 import { LiquidationSkippedError } from "../../errors/index.js";
 import LiquidationStrategyWalletBase from "./LiquidationStrategyWalletBase.js";
 import { OptimisticLTs } from "./OptimisticLTs.js";
-import type { MakeLiquidatableResult } from "./types.js";
+import type { ISetupSnapshot, MakeLiquidatableResult } from "./types.js";
 
 /**
  * Partially liquidates a credit account with the liquidator's own funds: part
@@ -20,8 +20,9 @@ export default class LiquidationStrategyWalletPartial extends LiquidationStrateg
 
   public async makeLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"wallet-partial">> {
-    return this.#lts.lower(ca, 9990n);
+    return this.#lts.lower(ca, 9990n, snapshot);
   }
 
   public async preview(
