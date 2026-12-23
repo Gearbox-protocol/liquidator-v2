@@ -70,11 +70,6 @@ export class AAVELiquidatorV310Contract extends PartialLiquidatorV310Contract<
         functionName: "setAllowedFLReceiver",
         args: [liquidator.address, true],
       });
-      if (receipt.status === "reverted") {
-        throw new Error(
-          `AaveFLTaker.setAllowedFLReceiver reverted, tx hash: ${receipt.transactionHash}`,
-        );
-      }
       this.logger.debug(
         `set allowed flashloan receiver on FLTaker ${aaveFlTakerAddr} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );

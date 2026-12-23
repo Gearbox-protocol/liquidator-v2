@@ -58,11 +58,6 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
         functionName: "setAllowedFLReceiver",
         args: [liquidator.address, true],
       });
-      if (receipt.status === "reverted") {
-        throw new Error(
-          `SiloFLTaker.setAllowedFLReceiver reverted, tx hash: ${receipt.transactionHash}`,
-        );
-      }
       this.logger.debug(
         `set allowed flashloan receiver on SiloFLTaker ${this.siloFLTaker} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
@@ -91,11 +86,6 @@ export class SiloLiquidatorV310Contract extends PartialLiquidatorV310Contract<
         functionName: "setTokenToSilo",
         args: [token, silo],
       });
-      if (receipt.status === "reverted") {
-        throw new Error(
-          `SiloFLTaker.setTokenToSilo(${token}, ${silo}) reverted, tx hash: ${receipt.transactionHash}`,
-        );
-      }
       this.logger.debug(
         `set token ${token} to silo ${silo} on SiloFLTaker ${this.siloFLTaker} in tx ${receipt.transactionHash}`,
       );

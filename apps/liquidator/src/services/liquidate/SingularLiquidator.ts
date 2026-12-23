@@ -27,7 +27,7 @@ import {
 } from "viem";
 import { DI } from "../../di.js";
 import type { ExplainedError } from "../../errors/index.js";
-import { TransactionRevertedError } from "../../errors/index.js";
+import { getTransactionHash } from "../../errors/index.js";
 import { LoggerFactory } from "../../log/index.js";
 import type { CreditAccountWhitelist } from "../CreditAccountWhitelist.js";
 import {
@@ -264,20 +264,16 @@ export default class SingularLiquidator
         await s.prepare?.(ca, preview);
         const request = await s.simulate(ca, preview);
         const receipt = await this.client.sendTx(request);
-        if (receipt.status === "success") {
-          this.notifier.alert(
-            new LiquidationSuccessNotification(
-              this.sdk,
-              ca,
-              receipt,
-              s.name,
-              pathHuman,
-            ),
-          );
-          return;
-        } else {
-          throw new TransactionRevertedError(receipt);
-        }
+        this.notifier.alert(
+          new LiquidationSuccessNotification(
+            this.sdk,
+            ca,
+            receipt,
+            s.name,
+            pathHuman,
+          ),
+        );
+        return;
       } catch (e) {
         const decoded = await this.errorHandler.explain(e);
         this.logger.error(
@@ -291,6 +287,7 @@ export default class SingularLiquidator
             decoded.shortMessage,
             pathHuman,
             whitelistReason,
+            getTransactionHash(e),
           ),
         );
       }
@@ -427,9 +424,6 @@ export default class SingularLiquidator
       logger.debug(
         `Liquidation tx receipt: hash=${result.receipt.transactionHash}, status=${result.receipt.status}, gas=${result.receipt.cumulativeGasUsed.toString()}`,
       );
-      if (result.receipt.status !== "success") {
-        throw new TransactionRevertedError(result.receipt);
-      }
       const ca = await this.sdk.accounts.getCreditAccountData(
         acc.creditAccount,
       );

@@ -1,7 +1,8 @@
 import { nextTick } from "node:process";
-import type {
-  HealthStatusValue,
-  INotificationService,
+import {
+  type HealthStatusValue,
+  type INotificationService,
+  LiquidatorError,
 } from "@gearbox-protocol/cli-utils";
 import type { Config } from "@gearbox-protocol/liquidator-v2-config";
 import type {
@@ -41,7 +42,10 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { DI } from "../di.js";
 import { errorAbis } from "../errors/abis.js";
+import { ReceiptLookupError } from "../errors/ReceiptLookupError.js";
+import { ReceiptTimeoutError } from "../errors/ReceiptTimeoutError.js";
 import { TransactionRevertedError } from "../errors/TransactionRevertedError.js";
+import { TransactionSubmissionError } from "../errors/TransactionSubmissionError.js";
 import { type ILogger, Logger } from "../log/index.js";
 import type { LiquidationRequest } from "./liquidate/types.js";
 import { LowBalanceNotification } from "./notifier/index.js";
@@ -187,6 +191,10 @@ export default class Client {
    * Sends the liquidation transaction or a transaction it depends on (e.g. an
    * ERC-20 approval), inflating gas fees so that it does not stall the run.
    * @param request
+   * @throws {TransactionSubmissionError} the transaction was not submitted
+   * @throws {ReceiptTimeoutError} the transaction was submitted, but its receipt did not arrive in time
+   * @throws {ReceiptLookupError} the transaction was submitted, but its receipt could not be fetched
+   * @throws {TransactionRevertedError} the transaction was mined and reverted
    */
   public async sendTx(
     request: LiquidationRequest,
@@ -194,10 +202,25 @@ export default class Client {
     if (this.config.dryRun && !this.config.optimistic) {
       throw new Error("dry run mode");
     }
-    return this.#send(request);
+    let hash: Hex;
+    try {
+      hash = await this.#send(request);
+    } catch (e) {
+      throw new TransactionSubmissionError(e);
+    }
+    const receipt = await this.#waitForTransactionReceipt(hash);
+    if (!this.config.optimistic) {
+      nextTick(() => {
+        this.#checkBalance().catch(() => {});
+      });
+    }
+    if (receipt.status === "reverted") {
+      throw new TransactionRevertedError(receipt);
+    }
+    return receipt;
   }
 
-  async #send(request: LiquidationRequest): Promise<TransactionReceipt> {
+  async #send(request: LiquidationRequest): Promise<Hex> {
     const req = await this.wallet.prepareTransactionRequest({
       ...this.#gasFees,
       ...request,
@@ -260,16 +283,13 @@ export default class Client {
     }
     const { data: _data, to, value, account, ...params } = req;
     this.logger.debug({ hash, ...params }, "sent transaction");
-    const receipt = await this.#waitForTransactionReceipt(hash);
-    this.logger.debug({ hash, status: receipt.status }, "received receipt");
-    if (!this.config.optimistic) {
-      nextTick(() => {
-        this.#checkBalance().catch(() => {});
-      });
-    }
-    return receipt;
+    return hash;
   }
 
+  /**
+   * Simulates the call, then sends it as a transaction
+   * @throws a simulation error when the call fails in simulation; otherwise the errors of {@link sendTx}
+   */
   public async simulateAndWrite<
     const abi extends Abi | readonly unknown[],
     functionName extends ContractFunctionName<abi, "nonpayable" | "payable">,
@@ -303,49 +323,56 @@ export default class Client {
       abi: [...args.abi, ...errorAbis],
       account,
     });
-    const hash = await this.wallet.writeContract(
-      request as Parameters<typeof this.wallet.writeContract>[0],
-    );
-    return this.#waitForTransactionReceipt(hash);
-  }
-
-  async #waitForTransactionReceipt(
-    hash: `0x${string}`,
-  ): Promise<TransactionReceipt> {
-    let receipt: TransactionReceipt | undefined;
-    // sometimes on anvil, transactions gets stuck for unknown reasons
-    if (this.#anvilInfo) {
-      try {
-        await this.anvil.mine({ blocks: 1 });
-      } catch {}
-      let error: Error | undefined;
-      for (let i = 0; i < 3; i++) {
-        try {
-          receipt = await this.pub.waitForTransactionReceipt({
-            hash,
-            timeout: 12_000,
-          });
-        } catch (e) {
-          error = e instanceof Error ? e : new Error(String(e));
-        }
-      }
-      if (error) {
-        throw error;
-      }
-    } else {
-      // non-anvil case
-      receipt = await this.pub.waitForTransactionReceipt({
-        hash,
-        timeout: 120_000,
-      });
+    let hash: Hex;
+    try {
+      hash = await this.wallet.writeContract(
+        request as Parameters<typeof this.wallet.writeContract>[0],
+      );
+    } catch (e) {
+      throw new TransactionSubmissionError(e);
     }
-    if (!receipt) {
-      throw new WaitForTransactionReceiptTimeoutError({ hash });
-    }
+    const receipt = await this.#waitForTransactionReceipt(hash);
     if (receipt.status === "reverted") {
       throw new TransactionRevertedError(receipt);
     }
     return receipt;
+  }
+
+  /**
+   * Waits for the receipt of a submitted transaction, retrying the wait (never the send).
+   * Does not check its status
+   */
+  async #waitForTransactionReceipt(hash: Hex): Promise<TransactionReceipt> {
+    let attempts = 1;
+    let timeout = 120_000;
+    // sometimes on anvil, transactions gets stuck for unknown reasons
+    if (this.#anvilInfo) {
+      attempts = 3;
+      timeout = 12_000;
+      try {
+        await this.anvil.mine({ blocks: 1 });
+      } catch {}
+    }
+    let error: unknown;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const receipt = await this.pub.waitForTransactionReceipt({
+          hash,
+          timeout,
+        });
+        this.logger.debug({ hash, status: receipt.status }, "received receipt");
+        return receipt;
+      } catch (e) {
+        error = e;
+        this.logger.debug(
+          { hash },
+          `receipt wait ${i + 1}/${attempts} failed: ${LiquidatorError.describe(e)}`,
+        );
+      }
+    }
+    throw error instanceof WaitForTransactionReceiptTimeoutError
+      ? new ReceiptTimeoutError(hash, error)
+      : new ReceiptLookupError(hash, error);
   }
 
   /**

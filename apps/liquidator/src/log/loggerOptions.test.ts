@@ -13,9 +13,11 @@ import {
   RawContractError,
   RpcRequestError,
   type TransactionReceipt,
+  WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { ReceiptTimeoutError } from "../errors/ReceiptTimeoutError.js";
 import { TransactionRevertedError } from "../errors/TransactionRevertedError.js";
 import { initCensor } from "./censor.js";
 import { loggerOptions } from "./loggerOptions.js";
@@ -177,8 +179,24 @@ describe("logged errors", () => {
     );
     const entry = JSON.parse(lastLine());
     expect(entry.err.type).toBe("TransactionRevertedError");
-    expect(entry.err.message).toContain(HASH);
     expect(entry.err.receipt.transactionHash).toBe(HASH);
+
+    logger.error(
+      new ReceiptTimeoutError(
+        HASH,
+        new WaitForTransactionReceiptTimeoutError({ hash: HASH }),
+      ),
+    );
+    const timeout = JSON.parse(lastLine());
+    expect(timeout.msg).toBe(
+      "transaction submitted, but timed out waiting for its receipt",
+    );
+    expect(timeout.err).toMatchObject({
+      type: "ReceiptTimeoutError",
+      hash: HASH,
+      cause: { type: "WaitForTransactionReceiptTimeoutError" },
+    });
+    expect(timeout.err.cause.message).toContain(HASH);
   });
 
   it("censor configured secrets in messages of plain wrappers", () => {

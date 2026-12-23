@@ -1,9 +1,11 @@
 import type { IDedupableNotification } from "@gearbox-protocol/cli-utils";
-import type {
-  CreditAccountData,
-  OnchainSDK,
+import {
+  type CreditAccountData,
+  etherscanUrl,
+  type OnchainSDK,
 } from "@gearbox-protocol/sdk/onchain";
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
+import type { Hex } from "viem";
 import { censor } from "../../log/censor.js";
 import AccountNotification from "./AccountNotification.js";
 import joinCalls from "./joinCalls.js";
@@ -16,7 +18,11 @@ export class LiquidationErrorNotification
   readonly #callsHuman?: string[];
   readonly #strategyName: string;
   readonly #whitelistReason?: string;
+  readonly #txHash?: Hex;
 
+  /**
+   * @param txHash transaction submitted by the failed attempt, which may have reverted or may still be pending
+   */
   constructor(
     sdk: OnchainSDK,
     ca: CreditAccountData,
@@ -24,6 +30,7 @@ export class LiquidationErrorNotification
     error: string,
     callsHuman?: string[],
     whitelistReason?: string,
+    txHash?: Hex,
   ) {
     super(sdk, ca);
     this.#strategyName = strategyName;
@@ -32,10 +39,29 @@ export class LiquidationErrorNotification
       censored.length > 128 ? `${censored.slice(0, 128)}...` : censored;
     this.#callsHuman = callsHuman;
     this.#whitelistReason = whitelistReason;
+    this.#txHash = txHash;
   }
 
   public get dedupeKey(): string {
     return `error-${this.ca.creditAccount.toLowerCase()}`;
+  }
+
+  get #txUrl(): string {
+    return this.#txHash
+      ? etherscanUrl({ tx: this.#txHash }, this.networkType)
+      : "";
+  }
+
+  get #txPlain(): string {
+    return this.#txHash ? `\nTx: ${this.#txUrl || this.#txHash}` : "";
+  }
+
+  get #txMd(): Markdown | string {
+    if (!this.#txHash) {
+      return "";
+    }
+    const url = this.#txUrl;
+    return md`\nTx: ${url ? md.link(this.#txHash, url) : md.inlineCode(this.#txHash)}`;
   }
 
   get #whitelistPlain(): string {
@@ -46,7 +72,7 @@ export class LiquidationErrorNotification
 
   public get plain(): string {
     return `❌ [${this.networkType}] ${this.#strategyName} liquidation failed for account ${this.caPlain} ${this.withHF} in credit manager ${this.cmPlain}      
-Error: ${this.#error}${this.#whitelistPlain}
+Error: ${this.#error}${this.#txPlain}${this.#whitelistPlain}
 Path used:
 ${joinCalls.plain(this.#callsHuman)}`;
   }
@@ -57,7 +83,7 @@ ${joinCalls.plain(this.#callsHuman)}`;
         ? md`\n⚠️ whitelisted: ${this.#whitelistReason}`
         : "";
     return md`❌ [${this.networkType}] ${this.#strategyName} liquidation failed for account ${this.caMd} ${this.withHF} in credit manager ${this.cmMd}
-Error: ${md.inlineCode(this.#error)}${whitelist}
+Error: ${md.inlineCode(this.#error)}${this.#txMd}${whitelist}
 Path used:
 ${joinCalls.md(this.#callsHuman)}`;
   }

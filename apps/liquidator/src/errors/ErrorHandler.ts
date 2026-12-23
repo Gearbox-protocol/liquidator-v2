@@ -5,7 +5,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { finished } from "node:stream/promises";
-import { causeChain } from "@gearbox-protocol/cli-utils";
+import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
 import * as liquidatorAbis from "@gearbox-protocol/liquidator-contracts/abi";
 import type {
   CommonSchema,
@@ -179,11 +179,19 @@ export class ErrorHandler {
         traceFile = await this.#saveErrorTrace(chain, opts.creditAccount);
       } catch {}
     }
-    const shortMessages = chain
-      .filter(e => e instanceof Error)
-      .map(e =>
-        e instanceof BaseError ? e.shortMessage : e.message.split("\n")[0],
-      );
+    const shortMessages: string[] = [];
+    for (const e of chain) {
+      if (e instanceof LiquidatorError) {
+        // already explains its causes
+        shortMessages.push(e.message);
+        break;
+      }
+      if (e instanceof Error) {
+        shortMessages.push(
+          e instanceof BaseError ? e.shortMessage : e.message.split("\n")[0],
+        );
+      }
+    }
     const revertData = formatRevertData(chain);
     return {
       traceFile,

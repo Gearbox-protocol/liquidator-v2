@@ -1,4 +1,4 @@
-import { causeChain } from "@gearbox-protocol/cli-utils";
+import { causeChain, LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type {
   LiquidationStep,
   OptimisticError,
@@ -71,7 +71,8 @@ export function getOptimisticError(
 
   let message = firstLine(error);
   const cause = chain.at(1);
-  if (cause !== undefined) {
+  // a liquidator error already explains its causes
+  if (cause !== undefined && !(error instanceof LiquidatorError)) {
     const causeName = cause instanceof Error ? `${cause.name}: ` : "";
     message = `${message}: ${causeName}${firstLine(cause)}`;
   }

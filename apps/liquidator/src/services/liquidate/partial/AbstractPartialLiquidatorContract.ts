@@ -1,7 +1,8 @@
-import type {
-  HealthStatusCode,
-  IPartialContractStatus,
-  ITokenBalance,
+import {
+  type HealthStatusCode,
+  type IPartialContractStatus,
+  type ITokenBalance,
+  LiquidatorError,
 } from "@gearbox-protocol/cli-utils";
 import type {
   DeleverageLiquidatorSchema,
@@ -223,11 +224,6 @@ export abstract class AbstractPartialLiquidatorContract
       functionName: "setRouter",
       args: [router],
     });
-    if (receipt.status === "reverted") {
-      throw new Error(
-        `PartialLiquidator.setRouter(${router}) tx ${receipt.transactionHash} reverted`,
-      );
-    }
     this.logger.debug(
       `set router to ${router} in tx ${receipt.transactionHash}`,
     );
@@ -306,19 +302,14 @@ export abstract class AbstractPartialLiquidatorContract
         functionName: "registerCM",
         args: [address, openingCalls],
       });
-      if (receipt.status === "reverted") {
-        throw new Error(
-          `Liquidator.registerCM(${address}) reverted: ${receipt.transactionHash}`,
-        );
-      }
       this.logger.debug(
         `registered credit manager ${name} (${address}) in tx ${receipt.transactionHash}`,
       );
     } catch (e) {
       cm.registrationFailed = true;
       this.logger.error(
-        { tag: "deploy" },
-        `failed to register ${name} in ${this.name} (${this.address}): ${e}`,
+        { tag: "deploy", err: e },
+        `failed to register ${name} in ${this.name} (${this.address}): ${LiquidatorError.describe(e)}`,
       );
       return;
     }
@@ -368,11 +359,6 @@ export abstract class AbstractPartialLiquidatorContract
       functionName: "approveOpening",
       args: decodeAbiParameters(openingSignatureParams, degenNFTData),
     });
-    if (receipt.status === "reverted") {
-      throw new Error(
-        `SignatureDegenNFT.approveOpening reverted: ${receipt.transactionHash}`,
-      );
-    }
     this.logger.info(
       { tag: "deploy" },
       `approved opening for ${name} (${address}) on degen NFT ${tx.to} in tx ${receipt.transactionHash}`,

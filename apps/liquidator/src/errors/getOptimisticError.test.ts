@@ -11,11 +11,13 @@ import {
   parseAbi,
   RawContractError,
   type TransactionReceipt,
+  WaitForTransactionReceiptTimeoutError,
 } from "viem";
 import { describe, expect, it } from "vitest";
 
 import { getOptimisticError } from "./getOptimisticError.js";
 import { LiquidationSkippedError } from "./LiquidationSkippedError.js";
+import { ReceiptTimeoutError } from "./ReceiptTimeoutError.js";
 import { TransactionRevertedError } from "./TransactionRevertedError.js";
 
 const FACADE: Address = "0xD032Ae98974063Aa4F24d65358f947EE198E4944";
@@ -241,6 +243,20 @@ describe("getOptimisticError", () => {
     expect(getOptimisticError(e, { step: "send" })).toEqual({
       code: "tx-reverted",
       txHash: transactionHash,
+    });
+  });
+
+  it("uses the complete message of a receipt timeout, without the hash", () => {
+    const transactionHash: Hex = `0x${"ab".repeat(32)}`;
+    const e = new ReceiptTimeoutError(
+      transactionHash,
+      new WaitForTransactionReceiptTimeoutError({ hash: transactionHash }),
+    );
+    expect(getOptimisticError(e, { step: "send" })).toEqual({
+      code: "other",
+      step: "send",
+      name: "ReceiptTimeoutError",
+      message: "transaction submitted, but timed out waiting for its receipt",
     });
   });
 

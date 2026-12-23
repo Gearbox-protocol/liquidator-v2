@@ -80,11 +80,6 @@ export class GHOLiquidatorV310Contract extends PartialLiquidatorV310Contract<
         functionName: "setAllowedFMReceiver",
         args: [liquidator.address, true],
       });
-      if (receipt.status === "reverted") {
-        throw new Error(
-          `GhoFMTaker.setAllowedFMReceiver reverted, tx hash: ${receipt.transactionHash}`,
-        );
-      }
       this.logger.debug(
         `set allowed flashloan receiver on FMTaker ${ghoFMTakerAddr} to ${liquidator.address} in tx ${receipt.transactionHash}`,
       );
