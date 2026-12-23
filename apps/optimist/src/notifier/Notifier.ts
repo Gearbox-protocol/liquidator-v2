@@ -5,7 +5,7 @@ import type {
 import type { Logger as ILogger } from "pino";
 import type { Config, NotificationsConfig } from "../config";
 import DI from "../di";
-import { Logger } from "../logger";
+import { Logger } from "../log/logger";
 import type { TypedSDK } from "../types";
 import { renderMessage } from "./renderMessage";
 import TelegramNotifier from "./TelegramNotifier";

@@ -31,6 +31,11 @@ import version from "./version.js";
 Error.stackTraceLimit = Infinity;
 
 /**
+ * Does not depend on the config, so it can log crashes that happen before the config is parsed
+ */
+const logger = DI.create(DI.Logger, "App");
+
+/**
  * Set once the config is parsed, in optimistic mode only
  */
 let optimisticOutput: IOptimisticOutputWriter | undefined;
@@ -43,18 +48,18 @@ async function appendEndRecord(e: unknown): Promise<void> {
   try {
     await optimisticOutput?.append({ type: "end", error: `${e}` });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
   }
 }
 
 process.on("uncaughtException", async e => {
-  console.error(e);
+  logger.fatal(e);
   await appendEndRecord(e);
   process.exit(1);
 });
 
 process.on("unhandledRejection", async e => {
-  console.error(e);
+  logger.fatal(e);
   await appendEndRecord(e);
   process.exit(1);
 });
@@ -72,7 +77,6 @@ const program = new Zommand("liquidator-v2", {
   .version(version)
   .action(async schema => {
     initCensor(schema);
-    const logger = DI.create(DI.Logger, "App");
     const msg = [
       `Launching liquidator v${version} in`,
       schema.optimistic ? "optimistic" : "",
@@ -108,7 +112,7 @@ const program = new Zommand("liquidator-v2", {
   });
 
 program.parseAsync().catch(async e => {
-  console.error(e);
+  logger.fatal(e);
   await appendEndRecord(e);
   await setTimeout(10000);
   process.exit(1);

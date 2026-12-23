@@ -4,7 +4,7 @@ import axiosRetry from "axios-retry";
 import type { Logger as ILogger } from "pino";
 
 import type { TelegramConfig } from "../config/notifications";
-import { Logger } from "../logger";
+import { Logger } from "../log/logger";
 import type { INotification, INotifier } from "./types";
 
 export default class TelegramNotifier implements INotifier {

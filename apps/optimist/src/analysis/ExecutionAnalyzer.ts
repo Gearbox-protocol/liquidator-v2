@@ -7,7 +7,7 @@ import {
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { Logger as ILogger } from "pino";
 import DI from "../di";
-import { Logger } from "../logger";
+import { Logger } from "../log/logger";
 import type { TypedSDK } from "../types";
 import { CheckLiquidationDiscount } from "./CheckLiquidationDiscount";
 import { CheckPermissions } from "./CheckPermissions";

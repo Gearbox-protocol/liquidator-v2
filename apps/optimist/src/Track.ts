@@ -29,7 +29,7 @@ import type { Config, KycConfig, LiquidatorConfig } from "./config";
 import DI from "./di";
 import type { ContainerManager } from "./docker";
 import type { ContainerInfo } from "./docker/types";
-import { Logger } from "./logger";
+import { Logger } from "./log/logger";
 import { parseTrackFile, type TrackFile } from "./parseTrackFile";
 import type { ITrack, TrackResult, TypedSDK } from "./types";
 import { formatTs, getChain } from "./utils";

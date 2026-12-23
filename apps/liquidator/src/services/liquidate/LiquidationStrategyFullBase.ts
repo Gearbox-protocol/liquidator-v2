@@ -141,14 +141,14 @@ export default abstract class LiquidationStrategyFullBase<
       if (this.config.optimistic) {
         if (
           account.healthFactor > WAD &&
-          isRevertedWith(e as Error, "0x234b893b") // CreditAccountNotLiquidatableException())
+          isRevertedWith(e, "0x234b893b") // CreditAccountNotLiquidatableException())
         ) {
           throw new LiquidationSkippedError(
             "not-liquidatable",
             "credit account is not liquidatable",
             { cause: e },
           );
-        } else if (isRevertedWith(e as Error, "0x6b8c2b8c")) {
+        } else if (isRevertedWith(e, "0x6b8c2b8c")) {
           // CreditAccountNotLiquidatableWithLossException()
           throw new LiquidationSkippedError(
             "not-liquidatable-with-loss",

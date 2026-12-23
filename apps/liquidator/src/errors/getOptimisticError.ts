@@ -1,3 +1,4 @@
+import { causeChain } from "@gearbox-protocol/cli-utils";
 import type {
   LiquidationStep,
   OptimisticError,
@@ -98,26 +99,6 @@ function topLevelRevert(
     functionName: execution?.functionName,
     ...decodeRevert(reverted),
   };
-}
-
-/**
- * The error and every error down its `cause` chain, outermost first.
- * Unlike viem's `walk`, works on chains that start with a plain `Error`
- */
-function causeChain(error: unknown): unknown[] {
-  const chain: unknown[] = [];
-  let current: unknown = error;
-  while (current !== undefined && current !== null) {
-    if (chain.includes(current)) {
-      break;
-    }
-    chain.push(current);
-    current =
-      typeof current === "object" && "cause" in current
-        ? current.cause
-        : undefined;
-  }
-  return chain;
 }
 
 function findInChain<T>(

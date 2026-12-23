@@ -24,7 +24,7 @@ import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
 import type { ContainerManager } from "./docker";
-import { Logger } from "./logger";
+import { Logger } from "./log/logger";
 import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
