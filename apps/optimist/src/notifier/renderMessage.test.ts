@@ -1,9 +1,10 @@
-import type {
-  FailedAccountFinding,
-  Finding,
-  RoleFindings,
-  TrackFailure,
-  UnverifiedAccountFinding,
+import {
+  type FailedAccountFinding,
+  type Finding,
+  MAX_REASON_LENGTH,
+  type RoleFindings,
+  type TrackFailure,
+  type UnverifiedAccountFinding,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import { md } from "@vlad-yakovlev/telegram-md";
@@ -20,7 +21,11 @@ import {
 import { loadFixtureSdk, loadFixtureState } from "../test-utils/sdkFixture";
 import { formatTokenAmount, formatUsd } from "./formatFinding";
 import { getAccountDetails } from "./getAccountDetails";
-import { type MessageConfig, renderMessage } from "./renderMessage";
+import {
+  type MessageConfig,
+  renderMessage,
+  renderRunFailure,
+} from "./renderMessage";
 
 const SDK = loadFixtureSdk();
 const STATE = loadFixtureState();
@@ -325,6 +330,38 @@ describe("renderMessage", () => {
     expect(blocks[0]).toBe(
       "⚠️ [MAINNET][manual] 1 account cannot be liquidated",
     );
+  });
+
+  describe("run failure", () => {
+    function renderFailure(message: string): Rendered {
+      const { severe, md: rendered } = renderRunFailure(SDK, CONFIG, {
+        message,
+      });
+      const source = md.build(rendered);
+      return {
+        severe,
+        source,
+        blocks: source.replace(/\\(.)/g, "$1").split("\n\n"),
+      };
+    }
+
+    it("is one severe line with the usual footer", () => {
+      const { severe, blocks } = renderFailure("Timed out after 1h");
+      const routine = render({ role: "service", findings: [] });
+      expect(severe).toBe(true);
+      expect(blocks).toEqual([
+        "❌ [MAINNET] Run failed: Timed out after 1h",
+        routine.blocks.at(-1),
+      ]);
+    });
+
+    it("cuts a long reason to the message budget", () => {
+      const reason = `Failed to scan credit accounts: ${"x".repeat(300)}`;
+      const { blocks } = renderFailure(reason);
+      expect(blocks[0]).toBe(
+        `❌ [MAINNET] Run failed: ${reason.slice(0, MAX_REASON_LENGTH - 1)}…`,
+      );
+    });
   });
 
   describe("fifty failed accounts", () => {

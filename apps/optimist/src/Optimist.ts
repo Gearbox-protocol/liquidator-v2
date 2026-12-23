@@ -10,6 +10,7 @@ import {
 } from "@gearbox-protocol/cli-utils";
 import {
   type ExecutionReport,
+  type Failure,
   filterReportByRole,
   type MarketCheckResult,
   type RoleFindings,
@@ -27,12 +28,13 @@ import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
 import type { ContainerManager } from "./docker";
+import { RunTimeoutError } from "./errors";
 import { Logger } from "./log/logger";
 import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
 import type { ITrack, TypedSDK } from "./types";
-import { timeout } from "./utils";
+import { withTimeout } from "./utils";
 
 export default class Optimist {
   @DI.Inject(DI.Config)
@@ -51,6 +53,11 @@ export default class Optimist {
 
   #start = new Date();
   #tracks: ITrack[] = [];
+  /**
+   * Set as soon as the run is known to have failed: its alert goes out once,
+   * and a run that completes after its timeout notifies nobody
+   */
+  #runFailed = false;
 
   public async run(): Promise<void> {
     let exitCode = 0;
@@ -59,11 +66,15 @@ export default class Optimist {
       if (!timeoutMs) {
         throw new Error(`invalid timeout expression: ${this.config.timeout}`);
       }
-
-      await Promise.race([this.#run(), timeout(timeoutMs)]);
+      await withTimeout(
+        this.#run(),
+        timeoutMs,
+        () => new RunTimeoutError(this.config.timeout),
+      );
     } catch (e) {
-      this.#reportError(e);
       exitCode = 1;
+      const message = this.#reportError(e);
+      await this.#alertRunFailure({ message });
     } finally {
       await this.cleanup();
     }
@@ -273,6 +284,12 @@ export default class Optimist {
   }
 
   async #notify(report: ExecutionReport): Promise<void> {
+    if (this.#runFailed) {
+      return;
+    }
+    if (report.failure) {
+      await this.#alertRunFailure(report.failure);
+    }
     if (!this.config.notifications) {
       return;
     }
@@ -280,6 +297,17 @@ export default class Optimist {
     for (const roleFindings of report.findings) {
       await notifier.notify(report, roleFindings);
     }
+  }
+
+  async #alertRunFailure(failure: Failure): Promise<void> {
+    if (this.#runFailed) {
+      return;
+    }
+    this.#runFailed = true;
+    if (!this.config.notifications) {
+      return;
+    }
+    await new Notifier(this.config.notifications).notifyRunFailure(failure);
   }
 
   /**
@@ -355,10 +383,11 @@ export default class Optimist {
     }
   }
 
-  #reportError(e: unknown): void {
+  #reportError(e: unknown): string {
     const message = LiquidatorError.describe(e);
     this.logger.error(e, message);
     this.#callback({ error: message });
+    return message;
   }
 
   #reportProgress(): void {

@@ -34,7 +34,7 @@ export interface ScenarioContext {
 }
 
 export interface ScenarioReport {
-  /** Report fields the scenario sets: tracks, results, whitelist, whitelistFailure, marketChecks */
+  /** Report fields the scenario sets: tracks, results, whitelist, whitelistFailure, marketChecks, failure */
   report: Partial<ExecutionReport>;
   /** Findings of the two execution checks, which are not run here */
   executionFindings?: Finding[];
@@ -1022,6 +1022,26 @@ export const SCENARIOS: Scenario[] = [
     build: ctx => ({
       report: realRun(ctx),
       executionFindings: [liquidationDiscount(ctx)],
+    }),
+  },
+  {
+    id: "run-failed",
+    description:
+      "the run fails before any liquidator starts: one alert, no role message",
+    build: () => ({
+      report: {
+        failure: {
+          message:
+            "Failed to start the Anvil container: failed to pull docker image ghcr.io/foundry-rs/foundry:latest: toomanyrequests",
+        },
+      },
+    }),
+  },
+  {
+    id: "run-timeout",
+    description: "the run exceeds the global timeout: one alert",
+    build: () => ({
+      report: { failure: { message: "Timed out after 1h" } },
     }),
   },
   {

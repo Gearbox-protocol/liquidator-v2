@@ -1,5 +1,6 @@
 import type {
   ExecutionReport,
+  Failure,
   RoleFindings,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { Logger as ILogger } from "pino";
@@ -7,7 +8,7 @@ import type { Config, NotificationsConfig } from "../config";
 import DI from "../di";
 import { Logger } from "../log/logger";
 import type { TypedSDK } from "../types";
-import { renderMessage } from "./renderMessage";
+import { renderMessage, renderRunFailure } from "./renderMessage";
 import TelegramNotifier from "./TelegramNotifier";
 import type { INotifier } from "./types";
 
@@ -52,6 +53,19 @@ export class Notifier {
       await Promise.all(this.#notifiers.map(n => n.notify([msg])));
     } catch (e) {
       this.logger.error(e);
+    }
+  }
+
+  /**
+   * Sends the severe alert about a run that failed or timed out. Never throws
+   */
+  public async notifyRunFailure(failure: Failure): Promise<void> {
+    try {
+      this.logger.debug("notifying about run failure");
+      const msg = renderRunFailure(this.sdk, this.config, failure);
+      await Promise.all(this.#notifiers.map(n => n.notify([msg])));
+    } catch (e) {
+      this.logger.error(e, "cannot send run failure alert");
     }
   }
 }

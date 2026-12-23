@@ -5,6 +5,7 @@ export * from "./MintDegenNFTError";
 export * from "./OverrideLossPolicyError";
 export * from "./PassKYCError";
 export * from "./ReadResultsFileError";
+export * from "./RunTimeoutError";
 export * from "./SetLiquidationThresholdsError";
 export * from "./StartContainerError";
 export * from "./WhitelistInvestorError";
