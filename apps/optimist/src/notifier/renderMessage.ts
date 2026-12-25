@@ -1,6 +1,8 @@
 import {
   type ExecutionReport,
+  type Failure,
   filterReportByRole,
+  formatFailureReason,
   type RoleFindings,
   type TrackRole,
 } from "@gearbox-protocol/liquidator-v2-config";
@@ -75,6 +77,24 @@ export function renderMessage(
     severe: rows.severe,
     md: budget.join(failed, runHealth, unverified, other),
   };
+}
+
+/**
+ * The alert about a run that failed or timed out, sent whatever the role findings are.
+ * The report keeps the whole message
+ * @param sdk SDK attached at the fork block
+ */
+export function renderRunFailure(
+  sdk: TypedSDK,
+  config: MessageConfig,
+  failure: Failure,
+): INotification {
+  const header = generateHeader(config, "service", {
+    marker: "❌",
+    text: `Run failed: ${formatFailureReason({ reason: failure.message })}`,
+  });
+  const footer = generateFooter(config, sdk.currentBlock, "service");
+  return { severe: true, md: new MessageBudget(header, footer).join() };
 }
 
 /**

@@ -3,6 +3,7 @@ export * from "./CensoredURL.js";
 export * from "./cors-origins.js";
 export * from "./createPinoCensor.js";
 export * from "./DeployableContract.js";
+export * from "./errors/index.js";
 export * from "./fetchRetry.js";
 export * from "./getFirstHttpTransportOptions.js";
 export * from "./getProviders.js";

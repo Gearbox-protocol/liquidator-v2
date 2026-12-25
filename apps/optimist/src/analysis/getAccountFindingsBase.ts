@@ -1,12 +1,12 @@
-import type {
-  AccountFindingBase,
-  TrackFailure,
+import {
+  type AccountFindingBase,
+  failureReason,
+  type TrackFailure,
 } from "@gearbox-protocol/liquidator-v2-config";
 import { isAddressEqual } from "viem";
 
 import type { TypedSDK } from "../types";
 import { annotateAccount } from "./annotateAccount";
-import { formatOptimisticError } from "./formatOptimisticError";
 import type { AccountTrackResult, AccountTracks } from "./getAccountTracks";
 
 /**
@@ -33,10 +33,8 @@ function trackFailures(tracks: AccountTrackResult[]): TrackFailure[] {
     return [{ reason: "no liquidator has a strategy for this account" }];
   }
   return tracks.flatMap((t): TrackFailure[] => {
-    if (t.status === "failed" && t.result?.error) {
-      return [
-        { trackId: t.trackId, reason: formatOptimisticError(t.result.error) },
-      ];
+    if (t.status === "failed" && t.result?.failure) {
+      return [{ trackId: t.trackId, ...failureReason(t.result.failure) }];
     }
     if (t.status === "missing") {
       const reason = t.queued ? "not attempted" : "not discovered";

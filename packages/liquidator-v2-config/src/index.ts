@@ -2,6 +2,7 @@ export type * from "./batch-liquidator.js";
 export type * from "./common.js";
 export * from "./config.js";
 export type * from "./deleverage-liquidator.js";
+export * from "./failureReason.js";
 export type * from "./findings.js";
 export * from "./formatOptimisticRecord.js";
 export type * from "./full-liquidator.js";

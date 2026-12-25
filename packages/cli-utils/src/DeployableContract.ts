@@ -1,6 +1,7 @@
 import type { EnsureExistsUsingPublicCreate2ReturnType } from "@gearbox-protocol/sdk/dev";
 import type { ILogger } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
+import { DeployContractError } from "./errors/index.js";
 import type { IDeployedContractStatus } from "./health/index.js";
 
 export interface DeployableContractOptions {
@@ -10,7 +11,7 @@ export interface DeployableContractOptions {
   name: string;
   logger?: ILogger;
   /**
-   * Rethrow deploy errors instead of recording a failure
+   * Throw {@link DeployContractError} instead of recording a failure
    */
   failFast?: boolean;
 }
@@ -46,11 +47,12 @@ export abstract class DeployableContract {
   /**
    * Called once, after a failed deploy is recorded and logged
    */
-  protected abstract onDeployFailed(error: unknown): Promise<void>;
+  protected abstract onDeployFailed(error: DeployContractError): Promise<void>;
 
   /**
    * Tries once; a failure is logged, passed to {@link onDeployFailed} and is not retried until restart
    * @returns whether the contract is deployed
+   * @throws {DeployContractError} with `failFast`
    */
   public async ensureDeployed(): Promise<boolean> {
     if (this.isDeployed || this.#deployFailed) {
@@ -65,15 +67,14 @@ export abstract class DeployableContract {
           ? `deployed ${this.name} at ${address}`
           : `${this.name} already deployed at ${address}`,
       );
-    } catch (e) {
+    } catch (cause) {
+      const error = new DeployContractError(this.name, cause);
       if (this.#failFast) {
-        throw e;
+        throw error;
       }
       this.#deployFailed = true;
-      this.#logger?.error(
-        new Error(`failed to deploy ${this.name}`, { cause: e }),
-      );
-      await this.onDeployFailed(e);
+      this.#logger?.error(error);
+      await this.onDeployFailed(error);
     }
     return this.isDeployed;
   }

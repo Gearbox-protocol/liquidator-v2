@@ -66,7 +66,7 @@ export function generateStats(
 
 function trackSummary(track: TrackReport, manager: ManagerStats): Markdown {
   const results = manager.results.filter(result => result.trackId === track.id);
-  const success = results.filter(result => !result.error).length;
+  const success = results.filter(result => !result.failure).length;
   const total = Math.max(results.length, manager.accounts);
   return md`${md.bold(track.name)}: ${success}/${total}`;
 }

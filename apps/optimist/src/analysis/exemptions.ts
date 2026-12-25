@@ -43,21 +43,21 @@ export interface Exemption {
  * Exempts accounts on the whitelist: by account, credit manager or an asset the account
  * holds at the fork block.
  *
- * Answers `unknown` for every account when `report.whitelistError` is set, and then
- * `unavailable` builds a `whitelist-unavailable` finding with that error.
+ * Answers `unknown` for every account when `report.whitelistFailure` is set, and then
+ * `unavailable` builds a `whitelist-unavailable` finding with that failure.
  *
  * No `anvilManagerApiURL` configured is not an error: there is no whitelist
  * and every account is `not-exempt`
  */
 export function whitelistExemption(report: ExecutionReport): Exemption {
-  const { whitelistError } = report;
-  if (whitelistError) {
+  const { whitelistFailure } = report;
+  if (whitelistFailure) {
     return {
       check: () => "unknown",
       unavailable: severe => ({
         type: "whitelist-unavailable",
         severe,
-        error: whitelistError,
+        failure: whitelistFailure,
       }),
     };
   }
@@ -83,7 +83,7 @@ export function whitelistExemption(report: ExecutionReport): Exemption {
 /**
  * Exempts accounts that a market check found impossible to liquidate under current market conditions.
  *
- * Answers `unknown` for an account when one of its check results has `error`
+ * Answers `unknown` for an account when one of its check results has `failure`
  * and none of them has `marketBlocked`. When that is the case for at least one account,
  * `unavailable` builds one `market-checks-failed` finding that counts the accounts
  * and names the checks.
@@ -100,14 +100,14 @@ export function marketCheckExemption(report: ExecutionReport): Exemption {
     if (checks.some(c => c.marketBlocked)) {
       return "exempt";
     }
-    return checks.some(c => c.error) ? "unknown" : "not-exempt";
+    return checks.some(c => c.failure) ? "unknown" : "not-exempt";
   };
 
   const unknown = byAccount
     .values()
     .filter(checks => statusOf(checks) === "unknown");
   const failedChecks = new Set(
-    unknown.flatMap(checks => checks.filter(c => c.error).map(c => c.check)),
+    unknown.flatMap(checks => checks.filter(c => c.failure).map(c => c.check)),
   );
 
   return {

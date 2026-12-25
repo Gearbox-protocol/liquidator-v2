@@ -1,4 +1,7 @@
-import type { ContainerExit } from "@gearbox-protocol/liquidator-v2-config";
+import type {
+  ContainerExit,
+  Failure,
+} from "@gearbox-protocol/liquidator-v2-config";
 import type { OnchainSDK } from "@gearbox-protocol/sdk/onchain";
 import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
@@ -21,9 +24,9 @@ export interface TrackResult extends TrackFile {
   start: Date;
   end: Date;
   /**
-   * Error thrown by optimist while running the track or reading its results
+   * What failed in optimist while running the track or reading its results
    */
-  error?: string;
+  failure?: Failure;
   /**
    * Set when anvil exited on its own, before optimist stopped it
    */

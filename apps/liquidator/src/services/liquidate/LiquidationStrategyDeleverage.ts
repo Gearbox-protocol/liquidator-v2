@@ -10,11 +10,16 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import { encodeFunctionData, parseEther } from "viem";
 import { DI } from "../../di.js";
+import {
+  SetBotPermissionsError,
+  TransactionRevertedError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import { DELEVERAGE_PERMISSIONS } from "../../utils/permissions.js";
+import { withImpersonation } from "../../utils/withImpersonation.js";
 import type DeleverageService from "../DeleverageService.js";
 import LiquidationStrategyPartialBase from "./LiquidationStrategyPartialBase.js";
-import type { MakeLiquidatableResult } from "./types.js";
+import type { ISetupSnapshot, MakeLiquidatableResult } from "./types.js";
 
 export default class LiquidationStrategyDeleverage extends LiquidationStrategyPartialBase<"deleverage"> {
   @DI.Inject(DI.Config)
@@ -34,18 +39,28 @@ export default class LiquidationStrategyDeleverage extends LiquidationStrategyPa
     return "deleverage";
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"deleverage">> {
-    const core = await this.makePartialLiquidatable(ca);
+    // bot permissions below are written after the snapshot that lowering LTs took
+    const core = await this.makePartialLiquidatable(ca, snapshot);
     if (this.config.useProductionScanner) {
       this.logger.debug("skipping force-enabling deleverage bot");
       return { ...core, setup: { ...core.setup, botForceEnabled: false } };
     }
+    try {
+      await this.#setBotPermissions(ca);
+    } catch (e) {
+      throw new SetBotPermissionsError(e);
+    }
+    return { ...core, setup: { ...core.setup, botForceEnabled: true } };
+  }
+
+  async #setBotPermissions(ca: CreditAccountData): Promise<void> {
     const { creditFacade } = this.sdk.marketRegister.findCreditManager(
       ca.creditManager,
     );
-    await this.client.anvil.impersonateAccount({ address: ca.owner });
 
     const addBotCall: MultiCall = {
       target: creditFacade.address,
@@ -58,29 +73,31 @@ export default class LiquidationStrategyDeleverage extends LiquidationStrategyPa
 
     const tx = creditFacade.multicall(ca.creditAccount, [addBotCall]);
 
-    await this.client.anvil.setBalance({
-      address: ca.owner,
-      value: parseEther("100"),
-    });
-    const hash = await this.client.anvil.sendTransaction({
-      account: ca.owner,
-      chain: this.client.anvil.chain,
-      to: tx.to,
-      data: tx.callData,
-    });
-    const receipt = await this.client.anvil.waitForTransactionReceipt({ hash });
+    const { anvil } = this.client;
+    const receipt = await withImpersonation(
+      anvil,
+      ca.owner,
+      this.logger,
+      async () => {
+        await anvil.setBalance({
+          address: ca.owner,
+          value: parseEther("100"),
+        });
+        const hash = await anvil.sendTransaction({
+          account: ca.owner,
+          chain: anvil.chain,
+          to: tx.to,
+          data: tx.callData,
+        });
+        return anvil.waitForTransactionReceipt({ hash });
+      },
+    );
     if (receipt.status === "reverted") {
-      throw new Error(
-        `failed to set bot permissions for account ${ca.creditAccount} in tx ${hash}: reverted`,
-      );
-    } else {
-      this.logger.debug(
-        `set bot permissions for account ${ca.creditAccount} in tx ${hash}`,
-      );
+      throw new TransactionRevertedError(receipt);
     }
-    await this.client.anvil.stopImpersonatingAccount({ address: ca.owner });
-
-    return { ...core, setup: { ...core.setup, botForceEnabled: true } };
+    this.logger.debug(
+      `set bot permissions for account ${ca.creditAccount} in tx ${receipt.transactionHash}`,
+    );
   }
 
   protected override ignoreReservePrices(_ca: CreditAccountData): boolean {

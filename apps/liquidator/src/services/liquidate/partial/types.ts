@@ -8,6 +8,7 @@ import type {
   PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
+import type { RegistrationFailure } from "../../notifier/index.js";
 import type { LiquidationRequest } from "../types.js";
 
 export interface RawPartialLiquidationPreview {
@@ -41,9 +42,13 @@ export interface IPartialLiquidatorContract {
    * Performs all actions necessary to make the contract ready for use
    * This includes deploying contracts if necessary, setting router, registering credit managers, etc.
    * Also re-reads token balances and conversion accounts when they are out of date
-   * @returns addresses of credit managers whose registration failed during this call and that are not whitelisted
+   * A failed deployment is recorded in the status, except in optimistic mode, where it is thrown.
+   * A failed registration is recorded in the status and returned once; it is not retried until restart
+   * @returns credit managers whose registration failed during this call and that are not whitelisted
+   * @throws {DeployContractError} in optimistic mode
+   * @throws {ConfigureRouterError}
    */
-  syncState: () => Promise<Address[]>;
+  syncState: () => Promise<RegistrationFailure[]>;
   /**
    * Computes optimal partial liquidation off-chain via sdk, using this contract's optimal health factor
    * @param ca

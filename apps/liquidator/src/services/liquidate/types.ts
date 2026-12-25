@@ -36,6 +36,17 @@ export interface LiquidationRequest {
   value?: bigint;
 }
 
+/**
+ * Fork snapshot of the account being liquidated optimistically.
+ * A strategy may take it, never restore it: the runner does that after the account
+ */
+export interface ISetupSnapshot {
+  /**
+   * Snapshots the fork, once: later calls wait for the same snapshot
+   */
+  take: () => Promise<void>;
+}
+
 export type MakeLiquidatableResult<
   K extends LiquidationStrategyKind = LiquidationStrategyKind,
 > = {
@@ -43,7 +54,6 @@ export type MakeLiquidatableResult<
    * Re-read after making account liquidatable
    */
   account: CreditAccountData;
-  snapshotId?: Hex;
   /**
    * Strategy-specific setup that made the account liquidatable (absent for
    * strategies without setup, e.g. `full`)
@@ -51,6 +61,10 @@ export type MakeLiquidatableResult<
   setup?: StrategySetups<bigint>[K];
 };
 
+/**
+ * Each phase method throws only the error of its phase, which names the phase in its message.
+ * A `LiquidationSkippedError` is never thrown directly: it is the cause of the phase error
+ */
 export interface ILiquidationStrategy<
   K extends LiquidationStrategyKind = LiquidationStrategyKind,
 > {
@@ -75,19 +89,23 @@ export interface ILiquidationStrategy<
   syncState: (blockNumber: bigint) => Promise<void>;
   isApplicable: (ca: CreditAccountData, optimistic: boolean) => boolean;
   /**
-   * For optimistic liquidations only: create conditions that make this account liquidatable
-   * If strategy implements this scenario, it must make evm_snapshot beforehand and return it as a result
-   * Id strategy does not support this, return undefined
+   * For optimistic liquidations only: create conditions that make this account liquidatable.
+   * A strategy that writes to the fork must take the snapshot before its first write.
+   * A strategy with nothing to set up must not take it, so that writes of {@link prepare}
+   * (e.g. approvals) happen before the snapshot and are reused by the next account
    * @param ca
-   * @returns evm snapshotId or underfined
+   * @param snapshot
+   * @throws {SetupLiquidationError}
    */
   makeLiquidatable: (
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ) => Promise<MakeLiquidatableResult<K>>;
 
   /**
    * Gathers all data required to generate transaction that liquidates account
    * @param ca
+   * @throws {PreviewLiquidationError}
    */
   preview: (ca: CreditAccountData) => Promise<StrategyPreviews<bigint>[K]>;
   /**
@@ -96,8 +114,9 @@ export interface ILiquidationStrategy<
    *
    * @param account
    * @param preview
+   * @throws {PrepareLiquidationError}
    */
-  prepare?: (
+  prepare: (
     account: CreditAccountData,
     preview: StrategyPreviews<bigint>[K],
   ) => Promise<void>;
@@ -111,6 +130,7 @@ export interface ILiquidationStrategy<
    * @param account
    * @param preview
    * @returns
+   * @throws {SimulateLiquidationError}
    */
   simulate: (
     account: CreditAccountData,

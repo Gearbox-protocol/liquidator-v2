@@ -1,8 +1,9 @@
-import type {
-  FailedAccountFinding,
-  Finding,
-  TrackReport,
-  UnverifiedAccountFinding,
+import {
+  type FailedAccountFinding,
+  type Finding,
+  MAX_REASON_LENGTH,
+  type TrackReport,
+  type UnverifiedAccountFinding,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { Token, TokenAmount } from "@gearbox-protocol/sdk/model";
 import { type Markdown, md } from "@vlad-yakovlev/telegram-md";
@@ -80,7 +81,11 @@ const FINDING: FailedAccountFinding = {
   creditManager: UNKNOWN_CM,
   annotation: "paused",
   failures: [
-    { trackId: "full", reason: "SafeTransferFailed in liquidateCreditAccount" },
+    {
+      trackId: "full",
+      reason: "Simulating liquidation: SafeTransferFailed",
+      origin: "USDC.transfer: paused",
+    },
     { trackId: "partial", reason: "not attempted" },
   ],
 };
@@ -99,7 +104,7 @@ describe("formatAccountRow", () => {
         `[0x1234...5678](${URL}) · Chaos Labs Trade USDC Tier 1`,
         "HF 1.03 · paused",
         "Debt: $1.2M (1.2M USDC), Total Value: $1.16M (310 wstETH, 52K USDC + 2 more)",
-        "TS Full: SafeTransferFailed in liquidateCreditAccount",
+        "TS Full: Simulating liquidation: SafeTransferFailed (origin: USDC.transfer: paused)",
         "TS Partial: not attempted",
       ].join("\n"),
     );
@@ -164,8 +169,8 @@ describe("formatAccountRow", () => {
     ).toBe("Debt: 1.2M USDC, Total Value: $1.16M (310 wstETH)");
   });
 
-  it("caps a failure reason at 80 characters", () => {
-    const reason = `cant preview full liquidation: ${"x".repeat(100)}`;
+  it("caps a failure reason at the shared limit", () => {
+    const reason = `Full liquidation preview: ${"x".repeat(200)}`;
     const row = plain(
       formatAccountRow(
         { ...FINDING, failures: [{ trackId: "full", reason }] },
@@ -174,7 +179,23 @@ describe("formatAccountRow", () => {
       ),
     );
     const line = row.split("\n").at(-1) ?? "";
-    expect(line).toBe(`TS Full: ${reason.slice(0, 79)}…`);
+    expect(line).toBe(`TS Full: ${reason.slice(0, MAX_REASON_LENGTH - 1)}…`);
+  });
+
+  it("cuts the reason before the origin of a revert", () => {
+    const reason = `Simulating liquidation: ${"x".repeat(200)}`;
+    const origin = "USDC.transfer: paused";
+    const row = plain(
+      formatAccountRow(
+        { ...FINDING, failures: [{ trackId: "full", reason, origin }] },
+        DETAILS,
+        TRACKS,
+      ),
+    );
+    const line = (row.split("\n").at(-1) ?? "").slice("TS Full: ".length);
+    expect(line).toHaveLength(MAX_REASON_LENGTH);
+    expect(line.startsWith("Simulating liquidation: x")).toBe(true);
+    expect(line.endsWith(`… (origin: ${origin})`)).toBe(true);
   });
 
   it("shows a failure without a track id as the reason alone", () => {
@@ -189,7 +210,7 @@ describe("formatAccountRow", () => {
     expect(plain(formatAccountRow(FINDING, undefined, TRACKS))).toBe(
       [
         `\`${ACCOUNT}\``,
-        "TS Full: SafeTransferFailed in liquidateCreditAccount",
+        "TS Full: Simulating liquidation: SafeTransferFailed (origin: USDC.transfer: paused)",
         "TS Partial: not attempted",
       ].join("\n"),
     );
@@ -218,35 +239,60 @@ describe("formatFinding", () => {
     },
   );
 
-  it("renders track-failed with the track name", () => {
+  it("renders track-failed with the display name", () => {
     const finding: Finding = {
       type: "track-failed",
       severe: true,
       trackId: "partial",
-      reason: "anvil exited with code 137, 36 of 120 accounts attempted",
+      reason: "Anvil exited with code 137, 36 of 120 accounts attempted",
     };
     expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
-      "TS Partial: anvil exited with code 137, 36 of 120 accounts attempted",
+      "TS Partial: Anvil exited with code 137, 36 of 120 accounts attempted",
     );
   });
 
-  it("shows a track id that cannot be resolved as is", () => {
+  it("names an id that cannot be resolved as an unknown liquidation mode", () => {
     const finding: Finding = {
       type: "track-failed",
       severe: true,
-      trackId: "ghost",
-      reason: "liquidator did not finish",
+      trackId: "ghost_track",
+      reason: "Liquidator did not finish",
     };
-    expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
-      "ghost: liquidator did not finish",
-    );
+    const text = plain(formatFinding(finding, SDK, TRACKS));
+    expect(text).toBe("Unknown liquidation mode: Liquidator did not finish");
+    expect(text).not.toMatch(/\btracks?\b/i);
   });
+
+  it.each([
+    "Failed to start the Anvil container: failed to pull docker image ghcr.io/foundry-rs/foundry:stable: toomanyrequests",
+    "Anvil fork is not ready: timed out while trying to get chain id",
+    "Timed out waiting for confirmation of zeroing collateral LTs",
+    "Failed to mint the degen NFT: transaction reverted",
+    "Failed to override the weETH loss-policy price feed on the fork: RPC request timed out",
+    "Failed to scan credit accounts: RPC request timed out (liquidator exited with code 1), 0 of 12 accounts attempted",
+    "Liquidator produced no results file",
+    "Invalid liquidator output on line 4",
+    "Liquidator did not finish",
+  ])(
+    "renders the setup or exit failure '%s' without internal terms",
+    reason => {
+      const finding: Finding = {
+        type: "track-failed",
+        severe: true,
+        trackId: "full",
+        reason,
+      };
+      const text = plain(formatFinding(finding, SDK, TRACKS));
+      expect(text).toBe(`TS Full: ${reason}`);
+      expect(text).not.toMatch(/\btracks?\b/i);
+    },
+  );
 
   it("renders whitelist-unavailable", () => {
     const finding: Finding = {
       type: "whitelist-unavailable",
       severe: true,
-      error: "Request failed with status code 503",
+      failure: { message: "Request failed with status code 503" },
     };
     expect(plain(formatFinding(finding, SDK, TRACKS))).toBe(
       "Whitelist unavailable: Request failed with status code 503",

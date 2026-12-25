@@ -1,9 +1,12 @@
 import type {
+  Failure,
   OptimisticRecord,
   OptimisticResult,
 } from "@gearbox-protocol/liquidator-v2-config";
 import { json_parse } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
+
+import { InvalidLiquidatorOutputError } from "./errors";
 
 /**
  * What optimist takes from the NDJSON track file of one liquidator
@@ -15,17 +18,17 @@ export interface TrackFile {
   notApplicable?: Address[];
   /** One per result record, in file order */
   results: OptimisticResult[];
-  /** The file ends with an end record that has no error */
+  /** The file ends with an end record that has no failure */
   finished: boolean;
-  /** Error of the end record */
-  liquidatorError?: string;
+  /** Failure of the end record */
+  liquidatorFailure?: Failure;
 }
 
 /**
  * Parses the track file line by line, each line with the SDK's `json_parse`, so that
  * bigints are restored. A last line that is not valid JSON is dropped:
  * that is what a liquidator killed in the middle of an append leaves behind.
- * An invalid line anywhere else throws
+ * An invalid line anywhere else throws {@link InvalidLiquidatorOutputError}
  */
 export function parseTrackFile(content: string): TrackFile {
   const lines = content.split("\n").map(l => l.trim());
@@ -46,7 +49,7 @@ export function parseTrackFile(content: string): TrackFile {
       if (i === last) {
         break;
       }
-      throw new Error(`line ${i + 1} of the track file is not valid: ${e}`);
+      throw new InvalidLiquidatorOutputError(i + 1, undefined, e);
     }
     file.finished = false;
     switch (record.type) {
@@ -58,12 +61,13 @@ export function parseTrackFile(content: string): TrackFile {
         file.results.push(record.result);
         break;
       case "end":
-        file.finished = !record.error;
-        file.liquidatorError = record.error;
+        file.finished = !record.failure;
+        file.liquidatorFailure = record.failure;
         break;
       default:
-        throw new Error(
-          `line ${i + 1} of the track file has unknown record type '${(record as { type: unknown }).type}'`,
+        throw new InvalidLiquidatorOutputError(
+          i + 1,
+          `unknown record type '${(record as { type: unknown }).type}'`,
         );
     }
   }

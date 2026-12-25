@@ -39,7 +39,10 @@ describe("FileWriter", () => {
 
   it("appends one line per later record", async () => {
     const writer = new FileWriter(path);
-    const end: OptimisticRecord<bigint> = { type: "end", error: "a\nb" };
+    const end: OptimisticRecord<bigint> = {
+      type: "end",
+      failure: { message: "a\nb" },
+    };
     await writer.append(START);
     await writer.append({ type: "end" });
     await writer.append(end);

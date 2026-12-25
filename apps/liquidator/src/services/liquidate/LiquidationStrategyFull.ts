@@ -17,7 +17,7 @@ export default class LiquidationStrategyFull extends LiquidationStrategyFullBase
     return !this.sdk.tokensMeta.isRWAUnderlying(meta);
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
   ): Promise<MakeLiquidatableResult<"full">> {
     // is handled on optimistic runner level (zero-lt script)

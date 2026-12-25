@@ -1,12 +1,12 @@
-import { createPinoCensor } from "@gearbox-protocol/cli-utils";
 import type { IFactory } from "di-at-home";
 import type { DestinationStream, Logger as ILogger } from "pino";
 import { multistream, pino } from "pino";
 import pinoLoki from "pino-loki";
 import pinoPretty from "pino-pretty";
 
-import type { Config } from "./config";
-import DI from "./di";
+import type { Config } from "../config";
+import DI from "../di";
+import { loggerOptions } from "./loggerOptions";
 
 @DI.Factory(DI.Logger)
 class LoggerFactory implements IFactory<ILogger, [string]> {
@@ -16,7 +16,7 @@ class LoggerFactory implements IFactory<ILogger, [string]> {
   #logger: ILogger;
 
   constructor() {
-    const { loki, executionId, logLevel, taskCallbackURL } = this.config;
+    const { loki, executionId, taskCallbackURL } = this.config;
 
     let transport: DestinationStream;
     if (taskCallbackURL) {
@@ -47,22 +47,7 @@ class LoggerFactory implements IFactory<ILogger, [string]> {
       transport = pinoPretty();
     }
 
-    this.#logger = pino(
-      {
-        level: logLevel,
-        base: {},
-        hooks: { streamWrite: createPinoCensor(this.config) },
-        formatters: {
-          bindings: () => ({}),
-          level: label => {
-            return {
-              level: label,
-            };
-          },
-        },
-      },
-      transport,
-    );
+    this.#logger = pino(loggerOptions(this.config), transport);
   }
 
   public produce(name: string): ILogger {

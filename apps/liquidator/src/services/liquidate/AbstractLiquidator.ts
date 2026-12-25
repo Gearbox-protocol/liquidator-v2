@@ -17,7 +17,6 @@ import { Logger } from "../../log/index.js";
 import type Client from "../Client.js";
 import { ServiceStartedNotification } from "../notifier/index.js";
 import type { IOptimisticOutputWriter } from "../output/index.js";
-import AccountHelper from "./AccountHelper.js";
 import type { LiquidatorContractsHealth } from "./types.js";
 
 export interface LiquidatorBalances {
@@ -31,9 +30,7 @@ export interface LiquidatorBalances {
   underlying: bigint;
 }
 
-export default abstract class AbstractLiquidator<
-  TConfig extends CommonSchema,
-> extends AccountHelper {
+export default abstract class AbstractLiquidator<TConfig extends CommonSchema> {
   @Logger("Liquidator")
   logger!: ILogger;
 
@@ -76,13 +73,9 @@ export default abstract class AbstractLiquidator<
       account: acc.creditAccount,
       balancesBefore: filterDustUSD({ account: acc, sdk: this.sdk }),
       hfBefore: BigInt(acc.healthFactor),
-      balancesAfter: {},
-      hfAfter: 0n,
       gasUsed: 0n,
       calls: [],
       callsHuman: [],
-      liquidatorPremium: 0n,
-      gasCost: 0n,
       strategy: "none",
       trackId: "none",
     };

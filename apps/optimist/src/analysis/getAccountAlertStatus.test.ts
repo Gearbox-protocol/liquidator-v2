@@ -44,7 +44,7 @@ interface AlertStatusCase {
   rwa?: TrackCell;
   /** Track that did not run to the end (`finished: false`) */
   killed?: "full" | "partial" | "rwa" | "both";
-  /** The whitelist endpoint was down (`whitelistError` is set) */
+  /** The whitelist endpoint was down (`whitelistFailure` is set) */
   whitelistDown?: boolean;
   /** Market check result for the account */
   marketCheck?: "blocked" | "threw";
@@ -282,8 +282,8 @@ function reportOf(c: AlertStatusCase): ExecutionReport {
   return executionReport(STATE, {
     tracks: tracks.map(t => t.track),
     results: tracks.flatMap(t => t.results),
-    whitelistError: c.whitelistDown
-      ? "Request failed with status code 503"
+    whitelistFailure: c.whitelistDown
+      ? { message: "Request failed with status code 503" }
       : undefined,
     marketChecks: c.marketCheck
       ? [marketCheck(ACCOUNT.creditAccount, c.marketCheck)]

@@ -7,8 +7,9 @@ import {
   type CreditAccountData,
   PERCENTAGE_FACTOR,
 } from "@gearbox-protocol/sdk/onchain";
+import { InduceBadDebtError } from "../../errors/index.js";
 import LiquidationStrategyFullBase from "./LiquidationStrategyFullBase.js";
-import type { MakeLiquidatableResult } from "./types.js";
+import type { ISetupSnapshot, MakeLiquidatableResult } from "./types.js";
 
 export default class LiquidationStrategyLossPolicy extends LiquidationStrategyFullBase<"loss-policy"> {
   public readonly kind = "loss-policy" as const;
@@ -29,8 +30,9 @@ export default class LiquidationStrategyLossPolicy extends LiquidationStrategyFu
     return optimistic ? true : this.hasBadDebt(ca);
   }
 
-  public async makeLiquidatable(
+  protected async makeLiquidatableUnsafe(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<MakeLiquidatableResult<"loss-policy">> {
     const { totalValue, debt, accruedInterest } = ca;
 
@@ -55,9 +57,13 @@ export default class LiquidationStrategyLossPolicy extends LiquidationStrategyFu
       symbol: true,
     });
     this.logger.debug(`artificially increasing debt by ${by} to ${to}`);
-    const snapshotId = await this.client.anvil.snapshot();
+    await snapshot.take();
 
-    await this.#setDebt(ca, increaseBy, newDebt);
+    try {
+      await this.#setDebt(ca, increaseBy, newDebt);
+    } catch (e) {
+      throw new InduceBadDebtError(e);
+    }
     const account = await this.sdk.accounts.getCreditAccountData(
       ca.creditAccount,
     );
@@ -65,11 +71,21 @@ export default class LiquidationStrategyLossPolicy extends LiquidationStrategyFu
       throw new Error("could not induce bad debt");
     }
 
-    return {
-      account,
-      snapshotId,
-      setup,
-    };
+    return { account, setup };
+  }
+
+  /**
+   * Whether account's total value (minus liquidator's premium) is below its outstanding debt
+   * @see https://github.com/Gearbox-protocol/core-v3/blob/5144d61af7d117f86d3fa9b4e2aa05535e2e5433/contracts/credit/CreditFacadeV3.sol#L986-L990
+   */
+  protected hasBadDebt(ca: CreditAccountData): boolean {
+    const { creditManager } = this.sdk.marketRegister.findCreditManager(
+      ca.creditManager,
+    );
+    return (
+      ca.totalValue * BigInt(creditManager.liquidationDiscount) <
+      (ca.debt + ca.accruedInterest) * PERCENTAGE_FACTOR
+    );
   }
 
   async #setDebt(

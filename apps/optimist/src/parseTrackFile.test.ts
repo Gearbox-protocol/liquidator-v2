@@ -1,12 +1,14 @@
 import {
+  type Failure,
   formatOptimisticRecord,
-  type OptimisticError,
+  type LiquidationFailure,
   type OptimisticRecord,
   type OptimisticResult,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 
+import { InvalidLiquidatorOutputError } from "./errors";
 import { parseTrackFile } from "./parseTrackFile";
 
 const ACC_1: Address = "0x1111111111111111111111111111111111111111";
@@ -17,7 +19,7 @@ const ASSET: Address = "0x5555555555555555555555555555555555555555";
 
 function result(
   account: Address,
-  error?: OptimisticError,
+  failure?: LiquidationFailure,
 ): OptimisticResult<bigint, "partial"> {
   return {
     strategy: "partial",
@@ -28,7 +30,7 @@ function result(
     gasUsed: 1200345n,
     liquidatorPremium: 10n ** 18n,
     gasCost: 3n,
-    error,
+    failure,
     balancesBefore: { [ASSET]: 100n },
     balancesAfter: { [ASSET]: 0n },
     hfBefore: 9500n,
@@ -44,23 +46,35 @@ function result(
   };
 }
 
-const REVERTED: OptimisticError = {
+const REVERTED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: InsufficientBalance",
   reverts: [
     {
       contract: CM,
+      label: "Gearbox::CreditFacadeV3",
       functionName: "liquidateCreditAccount",
       revert: "InsufficientBalance",
       revertArgs: [ASSET, 10n ** 30n],
     },
+    { label: "Token::USDC", functionName: "transfer", revert: "paused" },
   ],
 };
 
-const MULTILINE: OptimisticError = {
+const TX_REVERTED: LiquidationFailure = {
+  code: "tx-reverted",
+  message: "Executing liquidation: transaction reverted",
+};
+
+const MULTILINE: LiquidationFailure = {
   code: "skipped",
   reason: "not-optimally-repayable",
   message: "cannot liquidate:\nline two",
+};
+
+const SCAN_FAILED: Failure = {
+  message: "Failed to scan credit accounts: RPC request timed out",
 };
 
 const START: OptimisticRecord<bigint> = {
@@ -88,7 +102,7 @@ describe("parseTrackFile", () => {
     expect(parsed.notApplicable).toEqual([ACC_3]);
     expect(parsed.results.map(r => r.account)).toEqual([ACC_1, ACC_2]);
     expect(parsed.finished).toBe(true);
-    expect(parsed.liquidatorError).toBeUndefined();
+    expect(parsed.liquidatorFailure).toBeUndefined();
   });
 
   it("is not finished without an end record", () => {
@@ -97,20 +111,20 @@ describe("parseTrackFile", () => {
     );
     expect(parsed.results).toHaveLength(1);
     expect(parsed.finished).toBe(false);
-    expect(parsed.liquidatorError).toBeUndefined();
+    expect(parsed.liquidatorFailure).toBeUndefined();
   });
 
-  it("is not finished with an end record that has an error", () => {
+  it("is not finished with an end record that has a failure", () => {
     const parsed = parseTrackFile(
       file(
         START,
         { type: "result", result: result(ACC_1) },
-        { type: "end", error: "Error: boom" },
+        { type: "end", failure: SCAN_FAILED },
       ),
     );
     expect(parsed.results).toHaveLength(1);
     expect(parsed.finished).toBe(false);
-    expect(parsed.liquidatorError).toBe("Error: boom");
+    expect(parsed.liquidatorFailure).toEqual(SCAN_FAILED);
   });
 
   it("drops a truncated last line", () => {
@@ -131,16 +145,26 @@ describe("parseTrackFile", () => {
       file(START) +
       '{"type":"result","resu\n' +
       file({ type: "result", result: result(ACC_1) }, { type: "end" });
-    expect(() => parseTrackFile(content)).toThrow(/line 2/);
+    expect(() => parseTrackFile(content)).toThrow(InvalidLiquidatorOutputError);
+    expect(() => parseTrackFile(content)).toThrow(
+      /^Invalid liquidator output on line 2$/,
+    );
+  });
+
+  it("throws on a record of unknown type", () => {
+    const content = `${file(START)}{"type":"bogus"}\n${file({ type: "end" })}`;
+    expect(() => parseTrackFile(content)).toThrow(
+      /^Invalid liquidator output on line 2: unknown record type 'bogus'$/,
+    );
   });
 
   it("leaves both lists absent without a start record", () => {
-    const parsed = parseTrackFile(file({ type: "end", error: "Error: boom" }));
+    const parsed = parseTrackFile(file({ type: "end", failure: SCAN_FAILED }));
     expect(parsed.queued).toBeUndefined();
     expect(parsed.notApplicable).toBeUndefined();
     expect(parsed.results).toEqual([]);
     expect(parsed.finished).toBe(false);
-    expect(parsed.liquidatorError).toBe("Error: boom");
+    expect(parsed.liquidatorFailure).toEqual(SCAN_FAILED);
   });
 
   it("parses an empty file", () => {
@@ -157,7 +181,8 @@ describe("track file round trip", () => {
       result: result(ACC_2, MULTILINE),
     },
     { type: "result", result: result(ACC_3, REVERTED) },
-    { type: "end", error: "Error: first\nsecond" },
+    { type: "result", result: result(ACC_1, TX_REVERTED) },
+    { type: "end", failure: { message: "first\nsecond" } },
   ];
 
   it("writes every record as exactly one line", () => {
@@ -172,12 +197,15 @@ describe("track file round trip", () => {
       result(ACC_1),
       result(ACC_2, MULTILINE),
       result(ACC_3, REVERTED),
+      result(ACC_1, TX_REVERTED),
     ]);
-    expect(parsed.liquidatorError).toBe("Error: first\nsecond");
+    expect(parsed.liquidatorFailure).toEqual({ message: "first\nsecond" });
 
     const [r, , reverted] = parsed.results;
-    if (reverted.error?.code === "reverted") {
-      expect(typeof reverted.error.reverts[0].revertArgs?.[1]).toBe("bigint");
+    if (reverted.failure?.code === "reverted") {
+      expect(typeof reverted.failure.reverts?.[0].revertArgs?.[1]).toBe(
+        "bigint",
+      );
     }
     expect(typeof r.gasUsed).toBe("bigint");
     expect(typeof r.hfBefore).toBe("bigint");

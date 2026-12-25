@@ -1,5 +1,5 @@
 import type {
-  OptimisticError,
+  LiquidationFailure,
   OptimisticResult,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { Address } from "viem";
@@ -39,7 +39,7 @@ interface StatusCase {
 }
 
 const CASES: StatusCase[] = [
-  { name: "result without error", result: "success", expected: "success" },
+  { name: "result without failure", result: "success", expected: "success" },
   { name: "skipped result", result: "skipped", expected: "skipped" },
   { name: "reverted result", result: "failed", expected: "failed" },
   {
@@ -74,9 +74,9 @@ const CASES: StatusCase[] = [
   },
 ];
 
-const ERRORS: Record<
+const FAILURES: Record<
   NonNullable<StatusCase["result"]>,
-  OptimisticError | undefined
+  LiquidationFailure | undefined
 > = {
   success: undefined,
   skipped: SKIPPED,
@@ -90,7 +90,7 @@ describe("getAccountTracks", () => {
     const results: OptimisticResult[] = [optimisticResult(FILLER, "full")];
     if (c.result) {
       queued.push(ACCOUNT.creditAccount);
-      results.push(optimisticResult(ACCOUNT, "full", ERRORS[c.result]));
+      results.push(optimisticResult(ACCOUNT, "full", FAILURES[c.result]));
     }
     if (c.list === "queued") {
       queued.push(ACCOUNT.creditAccount);
