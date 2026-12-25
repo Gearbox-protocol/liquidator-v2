@@ -1,3 +1,4 @@
+import { LiquidatorError } from "@gearbox-protocol/cli-utils";
 import type { MarketCheckResult } from "@gearbox-protocol/liquidator-v2-config";
 import {
   AddressSet,
@@ -69,9 +70,9 @@ function failedCheckResult(
   e: unknown,
   logger: ILogger,
 ): MarketCheckResult {
-  const error = e instanceof Error ? e.message : `${e}`;
+  const message = LiquidatorError.describe(e);
   logger.warn(
-    { account: account.creditAccount, check: check.id, error },
+    { account: account.creditAccount, check: check.id, error: message },
     `market check ${check.id} failed for ${account.creditAccount}`,
   );
   return {
@@ -79,7 +80,7 @@ function failedCheckResult(
     title: check.id,
     account: account.creditAccount,
     marketBlocked: false,
-    summary: `check failed: ${error}`,
-    error,
+    summary: `check failed: ${message}`,
+    failure: { message },
   };
 }

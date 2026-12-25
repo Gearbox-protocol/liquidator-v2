@@ -1,12 +1,8 @@
 import type {
   CommonSchema,
   FullLiquidatorSchema,
-  LiquidationStep,
-  LiquidationStrategyKind,
   OptimisticResult,
   PartialLiquidatorSchema,
-  StrategyOutcomes,
-  StrategyPreviews,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
   AddressMap,
@@ -22,12 +18,16 @@ import {
   type Address,
   erc20Abi,
   formatEther,
-  type Hex,
   type TransactionReceipt,
 } from "viem";
 import { DI } from "../../di.js";
-import type { ExplainedError } from "../../errors/index.js";
-import { TransactionRevertedError } from "../../errors/index.js";
+import {
+  ExecuteLiquidationError,
+  type ExplainedLiquidation,
+  getLiquidationFailure,
+  MeasurementError,
+  ReadBalancesError,
+} from "../../errors/index.js";
 import { LoggerFactory } from "../../log/index.js";
 import type { CreditAccountWhitelist } from "../CreditAccountWhitelist.js";
 import {
@@ -38,6 +38,7 @@ import {
 import AbstractLiquidator, {
   type LiquidatorBalances,
 } from "./AbstractLiquidator.js";
+import { AccountSnapshot } from "./AccountSnapshot.js";
 import LiquidationStrategyDeleverage from "./LiquidationStrategyDeleverage.js";
 import LiquidationStrategyFull from "./LiquidationStrategyFull.js";
 import LiquidationStrategyLossPolicy from "./LiquidationStrategyLossPolicy.js";
@@ -48,21 +49,9 @@ import LiquidationStrategyWalletPartial from "./LiquidationStrategyWalletPartial
 import type {
   ILiquidationStrategy,
   ILiquidatorService,
+  LiquidationRequest,
   LiquidatorContractsHealth,
 } from "./types.js";
-
-type OptimisticStrategyResult = {
-  preview?: StrategyPreviews<bigint>[LiquidationStrategyKind];
-  outcome?: StrategyOutcomes<bigint>[LiquidationStrategyKind];
-  receipt?: TransactionReceipt;
-} & (
-  | {
-      success: true;
-      state: CreditAccountData;
-      balancesAfter: LiquidatorBalances;
-    }
-  | { success: false; error: Error; decoded?: ExplainedError }
-);
 
 export default class SingularLiquidator
   extends AbstractLiquidator<CommonSchema>
@@ -215,9 +204,9 @@ export default class SingularLiquidator
       LoggerFactory.setLogContext({ account: acc.creditAccount });
       const result = await this.#liquidateOneOptimistic(acc);
       LoggerFactory.clearLogContext();
-      const status = result.error ? "FAIL" : "OK";
+      const status = result.failure ? "FAIL" : "OK";
       const msg = `[${i + 1}/${total}] ${acc.creditAccount} in ${acc.creditManager} ${status}`;
-      if (result.error) {
+      if (result.failure) {
         this.logger.warn(msg);
       } else {
         success++;
@@ -261,34 +250,31 @@ export default class SingularLiquidator
         pathHuman = this.sdk.stringifyMultiCall([...preview.calls]);
         this.logger.debug({ pathHuman }, "path found");
 
-        await s.prepare?.(ca, preview);
+        await s.prepare(ca, preview);
         const request = await s.simulate(ca, preview);
-        const receipt = await this.client.sendTx(request);
-        if (receipt.status === "success") {
-          this.notifier.alert(
-            new LiquidationSuccessNotification(
-              this.sdk,
-              ca,
-              receipt,
-              s.name,
-              pathHuman,
-            ),
-          );
-          return;
-        } else {
-          throw new TransactionRevertedError(receipt);
-        }
+        const receipt = await this.#execute(request);
+        this.notifier.alert(
+          new LiquidationSuccessNotification(
+            this.sdk,
+            ca,
+            receipt,
+            s.name,
+            pathHuman,
+          ),
+        );
+        return;
       } catch (e) {
-        const decoded = await this.errorHandler.explain(e);
+        const explained = await this.errorHandler.explain(e);
         this.logger.error(
-          `cant liquidate with ${s.name}: ${decoded.shortMessage}`,
+          e,
+          `cant liquidate with ${s.name}: ${explained.failure.message}`,
         );
         this.notifier.alert(
           new LiquidationErrorNotification(
             this.sdk,
             ca,
             s.name,
-            decoded.shortMessage,
+            explained,
             pathHuman,
             whitelistReason,
           ),
@@ -318,151 +304,137 @@ export default class SingularLiquidator
     );
     const result = this.newOptimisticResult(acc);
     const start = Date.now();
+    const snapshot = new AccountSnapshot(this.client.anvil);
+    let restoreError: unknown;
 
     try {
-      const balanceBefore = await this.#getBalances(
-        acc.underlying,
-        strategy.premiumReceiver,
+      let balanceBefore: LiquidatorBalances;
+      try {
+        balanceBefore = await this.#getBalances(
+          acc.underlying,
+          strategy.premiumReceiver,
+        );
+      } catch (e) {
+        throw new ReadBalancesError(e);
+      }
+      const { account: ca, setup } = await strategy.makeLiquidatable(
+        acc,
+        snapshot,
       );
-      const makeLiquidatable = await strategy.makeLiquidatable(acc);
-      const strategyResult = await this.#liquidateOneOptimisticStrategy(
-        makeLiquidatable.account,
-        strategy,
-        makeLiquidatable.snapshotId,
-      );
-
-      // strategy/setup/preview/outcome correlate in the discriminated union; assign together
+      // strategy/setup/preview/outcome correlate in the discriminated union, which a field assignment cannot express
       Object.assign(result, {
         strategy: strategy.kind,
         trackId: strategy.kind,
-        setup: makeLiquidatable.setup,
-        preview: strategyResult.preview,
-        outcome: strategyResult.outcome,
+        setup,
       });
-      result.calls = strategyResult.preview?.calls as MultiCall[];
-      result.callsHuman = this.sdk.stringifyMultiCall([
-        ...(strategyResult.preview?.calls ?? []),
-      ]);
 
-      if (strategyResult.success) {
-        result.balancesAfter = filterDustUSD({
-          account: strategyResult.state,
+      this.logger.debug("previewing...");
+      const preview = await strategy.preview(ca);
+      this.logger.debug("preview successful");
+      Object.assign(result, { preview });
+      result.calls = preview.calls as MultiCall[];
+      result.callsHuman = this.sdk.stringifyMultiCall([...preview.calls]);
+
+      // writes here (e.g. approvals) must happen before the snapshot below,
+      // so that they are not rolled back and can be reused by the next account
+      await strategy.prepare(ca, preview);
+
+      const request = await strategy.simulate(ca, preview);
+      this.logger.debug("simulate successful");
+
+      // no-op when the setup has already taken the snapshot
+      await snapshot.take();
+
+      const receipt = await this.#execute(request);
+      result.gasUsed = receipt.gasUsed;
+      this.logger.debug(
+        `Liquidation tx receipt: hash=${receipt.transactionHash}, status=${receipt.status}, gas=${receipt.cumulativeGasUsed.toString()}`,
+      );
+      // the liquidation has succeeded: a failed read below is a measurement failure, never `failure`
+      // each read stores its values at once, so they are kept if a later read fails
+      try {
+        const caAfter = await this.sdk.accounts.getCreditAccountData(
+          acc.creditAccount,
+        );
+        if (!caAfter) {
+          throw new Error("credit account not found");
+        }
+        result.hfAfter = caAfter.healthFactor;
+        const balancesAfter = filterDustUSD({
+          account: caAfter,
           sdk: this.sdk,
         });
-        result.hfAfter = strategyResult.state.healthFactor;
-        result.liquidatorPremium =
-          strategyResult.balancesAfter.underlying - balanceBefore.underlying;
-        result.gasCost = balanceBefore.eth - strategyResult.balancesAfter.eth;
-      }
-      result.gasUsed = strategyResult.receipt?.gasUsed ?? 0n;
+        result.balancesAfter = balancesAfter;
+        this.#logBalancesChange(result.balancesBefore, balancesAfter);
 
-      if (strategyResult.success === false) {
-        // Reuse the trace decoded inside `#liquidateOneOptimisticStrategy`
-        // (saved before snapshot rollback). Fall back to explaining here
-        // only if that pre-decoding failed for some reason.
-        const decoded =
-          strategyResult.decoded ??
-          (await this.errorHandler.explain(strategyResult.error, {
-            saveTrace: true,
-            creditAccount: acc.creditAccount,
-          }));
-        result.traceFile = decoded.traceFile;
-        result.error = decoded.error;
-        this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
-      } else {
-        this.#logBalancesChange(result.balancesBefore, result.balancesAfter);
+        const liquidatorBalances = await this.#getBalances(
+          acc.underlying,
+          strategy.premiumReceiver,
+        );
+        result.liquidatorPremium =
+          liquidatorBalances.underlying - balanceBefore.underlying;
+        result.gasCost = balanceBefore.eth - liquidatorBalances.eth;
+
+        const outcome = await strategy.collectOutcome?.(ca, preview, receipt);
+        Object.assign(result, { outcome });
+      } catch (e) {
+        const error = new MeasurementError(e);
+        result.measurementFailure = { message: error.message };
+        this.logger.warn(error, error.message);
       }
     } catch (e) {
-      const decoded = await this.errorHandler.explain(e, {
-        saveTrace: true,
-        creditAccount: acc.creditAccount,
-        step: "make-liquidatable",
-      });
-      result.traceFile = decoded.traceFile;
-      result.error = decoded.error;
-      this.logger.error(`cannot liquidate: ${decoded.shortMessage}`);
+      // the trace must be captured before the fork is restored
+      const explained = await this.#explainOptimistic(e, acc.creditAccount);
+      result.traceFile = explained.traceFile;
+      result.failure = explained.failure;
+      this.logger.error(e, `cannot liquidate: ${explained.failure.message}`);
+    } finally {
+      try {
+        await snapshot.restore();
+      } catch (e) {
+        restoreError = e;
+      }
     }
 
     result.duration = Date.now() - start;
     await this.outputWriter.append({ type: "result", result });
 
+    if (restoreError) {
+      // the next account would run on a fork this one has changed
+      throw restoreError;
+    }
     return result;
   }
 
-  async #liquidateOneOptimisticStrategy(
-    acc: CreditAccountData,
-    strategy: ILiquidationStrategy,
-    snapshotId_: Hex | undefined,
-  ): Promise<OptimisticStrategyResult> {
-    let snapshotId = snapshotId_;
-    const logger = this.logger.child({ strategy: strategy.name });
-    let result: OptimisticStrategyResult = {
-      success: true,
-      state: acc,
-      balancesAfter: { eth: 0n, underlying: 0n },
-    };
-    let step: LiquidationStep = "preview";
+  /**
+   * Explains a failed optimistic liquidation against the fork it failed on.
+   * Trace capture is best effort: without it, the error is still classified
+   */
+  async #explainOptimistic(
+    error: unknown,
+    creditAccount: Address,
+  ): Promise<ExplainedLiquidation> {
     try {
-      logger.debug({ snapshotId, strategy: strategy.name }, "previewing...");
-      result.preview = await strategy.preview(acc);
-      logger.debug("preview successful");
-
-      // writes here (e.g. approvals) must happen before the snapshot below,
-      // so that they are not rolled back and can be reused by the next account
-      step = "prepare";
-      await strategy.prepare?.(acc, result.preview);
-
-      step = "simulate";
-      const request = await strategy.simulate(acc, result.preview);
-      logger.debug("simulate successful");
-
-      // snapshotId might be present if we had to setup liquidation conditions for single account
-      // otherwise, not write requests has been made up to this point, and it's safe to take snapshot now
-      if (!snapshotId) {
-        snapshotId = await this.client.anvil.snapshot();
-      }
-      // ------ Actual liquidation (write request start here) -----
-      step = "send";
-      result.receipt = await this.client.sendTx(request);
-      logger.debug(
-        `Liquidation tx receipt: hash=${result.receipt.transactionHash}, status=${result.receipt.status}, gas=${result.receipt.cumulativeGasUsed.toString()}`,
-      );
-      if (result.receipt.status !== "success") {
-        throw new TransactionRevertedError(result.receipt);
-      }
-      const ca = await this.sdk.accounts.getCreditAccountData(
-        acc.creditAccount,
-      );
-      if (!ca) {
-        throw new Error(
-          `account ${acc.creditAccount} not found after liquidation`,
-        );
-      }
-      result.state = ca;
-      result.balancesAfter = await this.#getBalances(
-        acc.underlying,
-        strategy.premiumReceiver,
-      );
-      result.outcome = await strategy.collectOutcome?.(
-        acc,
-        result.preview,
-        result.receipt,
-      );
-    } catch (e) {
-      logger.error(e, "strategy failed");
-      // Decode the error (and save foundry trace) before reverting the snapshot
-      const decoded = await this.errorHandler.explain(e, {
+      return await this.errorHandler.explain(error, {
         saveTrace: true,
-        creditAccount: acc.creditAccount,
-        step,
+        creditAccount,
       });
-      result = { ...result, success: false, error: e as Error, decoded };
-    } finally {
-      if (snapshotId) {
-        await this.client.anvil.revert({ id: snapshotId });
-      }
+    } catch (e) {
+      this.logger.warn(e, "failed to explain liquidation error");
+      return { failure: getLiquidationFailure(error) };
     }
-    return result;
+  }
+
+  /**
+   * Sends the liquidation transaction
+   * @throws {ExecuteLiquidationError}
+   */
+  async #execute(request: LiquidationRequest): Promise<TransactionReceipt> {
+    try {
+      return await this.client.sendTx(request);
+    } catch (e) {
+      throw new ExecuteLiquidationError(e);
+    }
   }
 
   async #getBalances(

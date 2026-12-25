@@ -4,9 +4,13 @@ import { resolve } from "node:path";
 
 import type { S3ClientConfig } from "@aws-sdk/client-s3";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { clientWhitelistItemSchema } from "@gearbox-protocol/cli-utils";
+import {
+  clientWhitelistItemSchema,
+  LiquidatorError,
+} from "@gearbox-protocol/cli-utils";
 import {
   type ExecutionReport,
+  type Failure,
   filterReportByRole,
   type MarketCheckResult,
   type RoleFindings,
@@ -24,12 +28,13 @@ import type { Config } from "./config";
 import type { TaskCallback } from "./config/schema";
 import DI from "./di";
 import type { ContainerManager } from "./docker";
-import { Logger } from "./logger";
+import { RunTimeoutError } from "./errors";
+import { Logger } from "./log/logger";
 import { MARKET_CHECKS, runMarketChecks } from "./market";
 import { Notifier } from "./notifier";
 import Track from "./Track";
 import type { ITrack, TypedSDK } from "./types";
-import { timeout } from "./utils";
+import { withTimeout } from "./utils";
 
 export default class Optimist {
   @DI.Inject(DI.Config)
@@ -48,6 +53,11 @@ export default class Optimist {
 
   #start = new Date();
   #tracks: ITrack[] = [];
+  /**
+   * Set as soon as the run is known to have failed: its alert goes out once,
+   * and a run that completes after its timeout notifies nobody
+   */
+  #runFailed = false;
 
   public async run(): Promise<void> {
     let exitCode = 0;
@@ -56,11 +66,15 @@ export default class Optimist {
       if (!timeoutMs) {
         throw new Error(`invalid timeout expression: ${this.config.timeout}`);
       }
-
-      await Promise.race([this.#run(), timeout(timeoutMs)]);
+      await withTimeout(
+        this.#run(),
+        timeoutMs,
+        () => new RunTimeoutError(this.config.timeout),
+      );
     } catch (e) {
-      this.#reportError(e);
       exitCode = 1;
+      const message = this.#reportError(e);
+      await this.#alertRunFailure({ message });
     } finally {
       await this.cleanup();
     }
@@ -114,11 +128,11 @@ export default class Optimist {
           version: t.version,
           start: t.start,
           end: t.end,
-          error: t.error,
+          failure: t.failure,
           queued: t.queued,
           notApplicable: t.notApplicable,
           finished: t.finished,
-          liquidatorError: t.liquidatorError,
+          liquidatorFailure: t.liquidatorFailure,
           anvil: t.anvil,
           liquidator: t.liquidator,
         }),
@@ -128,8 +142,9 @@ export default class Optimist {
       executionReport.findings = await this.#buildFindings(executionReport);
       this.logger.info("finished");
     } catch (e) {
-      this.logger.error(e);
-      executionReport.error = `${e}`;
+      const message = LiquidatorError.describe(e);
+      this.logger.error(e, message);
+      executionReport.failure = { message };
     }
     executionReport.end = new Date();
     // follow anvil-manager i/o conventions for tasks (STEP_CONVENTION.md): main result goes to $OUTPUT_JSON
@@ -158,7 +173,7 @@ export default class Optimist {
     this.#tracks = Object.values(this.config.liquidators).map(
       t => new Track(t),
     );
-    this.logger.debug({ tracks: this.#tracks.length }, "created tracks");
+    this.logger.debug({ tracks: this.#tracks.length }, "created liquidators");
     this.#callback({ progress: { completed: 0, total: this.#tracks.length } });
   }
 
@@ -269,6 +284,12 @@ export default class Optimist {
   }
 
   async #notify(report: ExecutionReport): Promise<void> {
+    if (this.#runFailed) {
+      return;
+    }
+    if (report.failure) {
+      await this.#alertRunFailure(report.failure);
+    }
     if (!this.config.notifications) {
       return;
     }
@@ -278,8 +299,19 @@ export default class Optimist {
     }
   }
 
+  async #alertRunFailure(failure: Failure): Promise<void> {
+    if (this.#runFailed) {
+      return;
+    }
+    this.#runFailed = true;
+    if (!this.config.notifications) {
+      return;
+    }
+    await new Notifier(this.config.notifications).notifyRunFailure(failure);
+  }
+
   /**
-   * Sets `whitelist` of the report, or `whitelistError` when the whitelist could not be loaded
+   * Sets `whitelist` of the report, or `whitelistFailure` when the whitelist could not be loaded
    */
   async #loadWhitelist(report: ExecutionReport): Promise<void> {
     const { anvilManagerApiURL, network } = this.config;
@@ -296,7 +328,9 @@ export default class Optimist {
       const resp = await client.get(endpoint);
       const parsed = z.array(clientWhitelistItemSchema).safeParse(resp.data);
       if (!parsed.success) {
-        report.whitelistError = `invalid whitelist response: ${z.prettifyError(parsed.error)}`;
+        report.whitelistFailure = {
+          message: `invalid whitelist response: ${z.prettifyError(parsed.error)}`,
+        };
       } else {
         report.whitelist = parsed.data;
         this.logger.info(
@@ -304,11 +338,13 @@ export default class Optimist {
         );
       }
     } catch (e) {
-      report.whitelistError = isAxiosError(e) ? e.message : `${e}`;
+      report.whitelistFailure = {
+        message: isAxiosError(e) ? e.message : LiquidatorError.describe(e),
+      };
     }
-    if (report.whitelistError) {
+    if (report.whitelistFailure) {
       this.logger.warn(
-        `failed to load whitelist from ${endpoint}: ${report.whitelistError}`,
+        `failed to load whitelist from ${endpoint}: ${report.whitelistFailure.message}`,
       );
     }
   }
@@ -347,9 +383,11 @@ export default class Optimist {
     }
   }
 
-  #reportError(e: unknown): void {
-    this.logger.error(e);
-    this.#callback({ error: `${e}` });
+  #reportError(e: unknown): string {
+    const message = LiquidatorError.describe(e);
+    this.logger.error(e, message);
+    this.#callback({ error: message });
+    return message;
   }
 
   #reportProgress(): void {
@@ -359,7 +397,7 @@ export default class Optimist {
       progress.push({ id: t.id, status: t.status });
       completed += t.completed ? 1 : 0;
     }
-    this.logger.info({ progress }, "tracks progress");
+    this.logger.info({ progress }, "liquidators progress");
     this.#callback({ progress: { completed, total: this.#tracks.length } });
   }
 

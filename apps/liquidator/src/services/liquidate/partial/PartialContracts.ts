@@ -55,12 +55,12 @@ export class PartialContracts {
     try {
       // contract without credit managers is not deployed
       for (const contract of new Set(this.#liquidatorForCM.values())) {
-        const creditManagers = await contract.syncState();
-        if (creditManagers.length > 0) {
+        const registrations = await contract.syncState();
+        if (registrations.length > 0) {
           failures.push({
             name: contract.name,
             address: contract.address,
-            creditManagers,
+            failures: registrations,
           });
         }
       }

@@ -5,6 +5,7 @@ import {
   DeployableContract,
   type DeployableContractOptions,
 } from "./DeployableContract.js";
+import { DeployContractError } from "./errors/index.js";
 
 const ADDRESS: Address = "0x1234567890123456789012345678901234567890";
 const HASH: Hash =
@@ -13,7 +14,8 @@ const HASH: Hash =
 class TestContract extends DeployableContract {
   public readonly deployMock =
     vi.fn<() => Promise<EnsureExistsUsingPublicCreate2ReturnType>>();
-  public readonly onDeployFailedMock = vi.fn<(error: unknown) => void>();
+  public readonly onDeployFailedMock =
+    vi.fn<(error: DeployContractError) => void>();
   public hookSettled = false;
 
   constructor(options: Partial<DeployableContractOptions> = {}) {
@@ -28,7 +30,7 @@ class TestContract extends DeployableContract {
     return this.deployMock();
   }
 
-  protected async onDeployFailed(error: unknown): Promise<void> {
+  protected async onDeployFailed(error: DeployContractError): Promise<void> {
     this.onDeployFailedMock(error);
     await new Promise(resolve => setTimeout(resolve, 0));
     this.hookSettled = true;
@@ -95,8 +97,12 @@ describe("DeployableContract", () => {
 
     expect(contract.deployMock).toHaveBeenCalledTimes(1);
     expect(contract.onDeployFailedMock).toHaveBeenCalledTimes(1);
-    expect(contract.onDeployFailedMock).toHaveBeenCalledWith(error);
+    const [failure] = contract.onDeployFailedMock.mock.calls[0];
+    expect(failure).toBeInstanceOf(DeployContractError);
+    expect(failure.message).toBe("Failed to deploy test contract: boom");
+    expect(failure.cause).toBe(error);
     expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith(failure);
     expect(contract.deployStatus).toEqual({
       contractType: "TestContract",
       deployed: { value: false, status: "alert" },
@@ -104,13 +110,16 @@ describe("DeployableContract", () => {
     });
   });
 
-  it("rethrows with failFast and does not call the hook", async () => {
+  it("throws the reason with failFast and does not call the hook", async () => {
     const error = new Error("boom");
     const contract = new TestContract({ failFast: true });
     contract.deployMock.mockRejectedValueOnce(error);
 
-    await expect(contract.ensureDeployed()).rejects.toBe(error);
+    const failure = await contract.ensureDeployed().catch(e => e);
 
+    expect(failure).toBeInstanceOf(DeployContractError);
+    expect(failure.message).toBe("Failed to deploy test contract: boom");
+    expect(failure.cause).toBe(error);
     expect(contract.onDeployFailedMock).not.toHaveBeenCalled();
     expect(contract.deployStatus.deployed).toEqual({
       value: false,

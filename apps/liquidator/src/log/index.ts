@@ -3,7 +3,7 @@ import type { Logger as ILogger } from "pino";
 import pino from "pino";
 
 import { DI } from "../di.js";
-import { censor } from "./censor.js";
+import { loggerOptions } from "./loggerOptions.js";
 
 @DI.Factory(DI.Logger)
 export class LoggerFactory implements IFactory<ILogger, [string]> {
@@ -19,25 +19,11 @@ export class LoggerFactory implements IFactory<ILogger, [string]> {
   }
 
   constructor() {
-    const executionId = process.env.EXECUTION_ID?.split(":").pop();
-    this.#logger = pino({
-      level: process.env.LOG_LEVEL ?? "debug",
-      base: { executionId },
-      hooks: { streamWrite: censor },
-      mixin: () => ({
+    this.#logger = pino(
+      loggerOptions(() => ({
         ...LoggerFactory.#logContext,
-      }),
-      formatters: {
-        bindings: () => ({}),
-        level: label => {
-          return {
-            level: label,
-          };
-        },
-      },
-      // fluent-bit (which is used in our ecs setup with loki) cannot handle unix epoch in millis out of the box
-      timestamp: () => `,"time":${Date.now() / 1000.0}`,
-    });
+      })),
+    );
   }
 
   public produce(name: string): ILogger {

@@ -2,7 +2,6 @@ import type {
   LiqduiatorConfig,
   OptimisticAsset,
   Redeemer,
-  StrategyPreviews,
   WalletLiquidatorSchema,
   WalletStrategyOutcome,
   WalletStrategyPreview,
@@ -16,15 +15,17 @@ import { AddressSet } from "@gearbox-protocol/sdk/onchain";
 import type { Address, Hex, TransactionReceipt } from "viem";
 import { encodeFunctionData, erc20Abi } from "viem";
 import { DI } from "../../di.js";
-import { errorAbis, LiquidationSkippedError } from "../../errors/index.js";
+import {
+  ApproveTokenError,
+  errorAbis,
+  LiquidationSkippedError,
+  ReadAllowanceError,
+  ResetAllowanceError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
-import AccountHelper from "./AccountHelper.js";
-import type {
-  ILiquidationStrategy,
-  LiquidationRequest,
-  MakeLiquidatableResult,
-} from "./types.js";
+import AbstractLiquidationStrategy from "./AbstractLiquidationStrategy.js";
+import type { LiquidationRequest } from "./types.js";
 
 /**
  * Contract type of `PoolV3_USDT`, the pool variation for USDT-style underlyings
@@ -46,14 +47,11 @@ interface BalancesSnapshot {
  * received by the liquidator wallet. Since the transaction pulls underlying
  * from the liquidator, an ERC-20 approval is granted in {@link prepare} first.
  *
- * Concrete leaves provide `kind`, `name`, `makeLiquidatable` and `preview`.
+ * Concrete leaves provide `kind`, `name`, `title`, `makeLiquidatableUnsafe` and `previewUnsafe`.
  */
 export default abstract class LiquidationStrategyWalletBase<
-    K extends "wallet-full" | "wallet-partial",
-  >
-  extends AccountHelper
-  implements ILiquidationStrategy<K>
-{
+  K extends "wallet-full" | "wallet-partial",
+> extends AbstractLiquidationStrategy<K> {
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
 
@@ -65,10 +63,6 @@ export default abstract class LiquidationStrategyWalletBase<
 
   @Logger("WalletStrategy")
   logger!: ILogger;
-
-  public abstract readonly kind: K;
-
-  public abstract readonly name: string;
 
   /**
    * Liquidator balances taken in `prepare`, consumed by `collectOutcome`.
@@ -88,19 +82,11 @@ export default abstract class LiquidationStrategyWalletBase<
     return true;
   }
 
-  public abstract makeLiquidatable(
-    ca: CreditAccountData,
-  ): Promise<MakeLiquidatableResult<K>>;
-
-  public abstract preview(
-    ca: CreditAccountData,
-  ): Promise<StrategyPreviews<bigint>[K]>;
-
   /**
    * Grants the approval the liquidation call needs and, in optimistic mode,
    * takes the balances that `collectOutcome` diffs against.
    */
-  public async prepare(
+  protected override async prepareUnsafe(
     ca: CreditAccountData,
     preview: WalletStrategyPreview<bigint>,
   ): Promise<void> {
@@ -113,23 +99,30 @@ export default abstract class LiquidationStrategyWalletBase<
       return;
     }
     const { token, spender, amount } = approve;
-    const [balance, allowance] = await this.client.pub.multicall({
-      allowFailure: false,
-      contracts: [
-        {
-          abi: erc20Abi,
-          address: token,
-          functionName: "balanceOf",
-          args: [this.client.address],
-        },
-        {
-          abi: erc20Abi,
-          address: token,
-          functionName: "allowance",
-          args: [this.client.address, spender],
-        },
-      ],
-    });
+    const symbol = this.tokenSymbol(token);
+    let balance: bigint;
+    let allowance: bigint;
+    try {
+      [balance, allowance] = await this.client.pub.multicall({
+        allowFailure: false,
+        contracts: [
+          {
+            abi: erc20Abi,
+            address: token,
+            functionName: "balanceOf",
+            args: [this.client.address],
+          },
+          {
+            abi: erc20Abi,
+            address: token,
+            functionName: "allowance",
+            args: [this.client.address, spender],
+          },
+        ],
+      });
+    } catch (e) {
+      throw new ReadAllowanceError(symbol, e);
+    }
     if (balance < amount) {
       throw new LiquidationSkippedError(
         "insufficient-liquidator-balance",
@@ -143,12 +136,20 @@ export default abstract class LiquidationStrategyWalletBase<
       return;
     }
     if (allowance > 0n && this.#needsAllowanceReset(ca)) {
-      await this.#approve(token, spender, 0n);
+      try {
+        await this.#approve(token, spender, 0n);
+      } catch (e) {
+        throw new ResetAllowanceError(symbol, e);
+      }
     }
-    await this.#approve(token, spender, amount);
+    try {
+      await this.#approve(token, spender, amount);
+    } catch (e) {
+      throw new ApproveTokenError(symbol, e);
+    }
   }
 
-  public async simulate(
+  protected async simulateUnsafe(
     _account: CreditAccountData,
     preview: WalletStrategyPreview<bigint>,
   ): Promise<LiquidationRequest> {

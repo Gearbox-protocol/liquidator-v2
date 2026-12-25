@@ -1,14 +1,15 @@
-import type {
-  FailedAccountFinding,
-  Finding,
-  RoleFindings,
-  TrackFailure,
-  UnverifiedAccountFinding,
+import {
+  type FailedAccountFinding,
+  type Finding,
+  MAX_REASON_LENGTH,
+  type RoleFindings,
+  type TrackFailure,
+  type UnverifiedAccountFinding,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import { md } from "@vlad-yakovlev/telegram-md";
 import { describe, expect, it } from "vitest";
-
+import { trackFailure } from "../analysis/trackFailure";
 import {
   debtAccounts,
   executionReport,
@@ -20,7 +21,11 @@ import {
 import { loadFixtureSdk, loadFixtureState } from "../test-utils/sdkFixture";
 import { formatTokenAmount, formatUsd } from "./formatFinding";
 import { getAccountDetails } from "./getAccountDetails";
-import { type MessageConfig, renderMessage } from "./renderMessage";
+import {
+  type MessageConfig,
+  renderMessage,
+  renderRunFailure,
+} from "./renderMessage";
 
 const SDK = loadFixtureSdk();
 const STATE = loadFixtureState();
@@ -40,7 +45,11 @@ const REPORT = executionReport(STATE, {
 });
 
 const FAILURES: TrackFailure[] = [
-  { trackId: "full", reason: "SafeTransferFailed in liquidateCreditAccount" },
+  {
+    trackId: "full",
+    reason: "Simulating liquidation: SafeTransferFailed",
+    origin: "USDC.transfer: paused",
+  },
   { trackId: "partial", reason: "not attempted" },
 ];
 
@@ -48,7 +57,7 @@ const TRACK_FAILED: Finding = {
   type: "track-failed",
   severe: true,
   trackId: "partial",
-  reason: "anvil exited with code 137, 36 of 120 accounts attempted",
+  reason: "Anvil exited with code 137, 36 of 120 accounts attempted",
 };
 
 const WARNING: Finding = {
@@ -190,7 +199,7 @@ describe("renderMessage", () => {
     );
     expect(blocks[1]).toMatch(/^Debt: /);
     expect(blocks[2]).toBe(
-      "Run problems:\n• TS Partial: anvil exited with code 137, 36 of 120 accounts attempted",
+      "Run problems:\n• TS Partial: Anvil exited with code 137, 36 of 120 accounts attempted",
     );
     expect(blocks[3]).toBe("Not verified:");
     expect(accountBlocks(blocks)).toHaveLength(2);
@@ -213,7 +222,7 @@ describe("renderMessage", () => {
       `Debt: ${formatUsd(debt.valueUsd ?? 0)} (${formatTokenAmount(debt)}), Total Value: ${formatUsd(totalValueUsd)}`,
     );
     expect(blocks[2]).toContain(confirmed.creditAccount);
-    expect(blocks[3]).toMatch(/^Run problems:\n• TS Partial: anvil exited/);
+    expect(blocks[3]).toMatch(/^Run problems:\n• TS Partial: Anvil exited/);
     expect(blocks[4]).toBe("Not verified:");
     for (const [i, ca] of rest.entries()) {
       expect(blocks[5 + i]).toContain(ca.creditAccount);
@@ -265,6 +274,53 @@ describe("renderMessage", () => {
     expect(runProblems.at(-1)).toMatch(/^\.\.\. and \d+ more run problems$/);
   });
 
+  it("shows liquidator setup and exit failures without internal terms", () => {
+    const tracks = [
+      trackReport("full", {
+        name: "TS Full",
+        failure: {
+          message:
+            "Timed out waiting for confirmation of zeroing collateral LTs",
+        },
+        finished: false,
+      }),
+      trackReport("partial", {
+        name: "TS Partial",
+        queued: [ACCOUNTS[0].creditAccount],
+        liquidatorFailure: {
+          message: "Failed to scan credit accounts: RPC request timed out",
+        },
+        liquidator: { exitCode: 1, oomKilled: false, finishedAt: new Date(0) },
+        finished: false,
+      }),
+    ];
+    const report = executionReport(STATE, { tracks });
+    const findings: Finding[] = [
+      ...tracks.map(
+        (t): Finding => ({
+          type: "track-failed",
+          severe: true,
+          trackId: t.id,
+          reason: trackFailure(report, t) ?? "",
+        }),
+      ),
+      { ...TRACK_FAILED, trackId: "orphan_track" },
+      unverified(ACCOUNTS[0]),
+    ];
+    const { blocks } = render({ role: "service", findings }, report);
+    expect(block(blocks, "Run problems:")).toBe(
+      [
+        "Run problems:",
+        "• TS Full: Timed out waiting for confirmation of zeroing collateral LTs",
+        "• TS Partial: Failed to scan credit accounts: RPC request timed out (liquidator exited with code 1), 0 of 1 accounts attempted",
+        "• Unknown liquidation mode: Anvil exited with code 137, 36 of 120 accounts attempted",
+      ].join("\n"),
+    );
+    // link targets are not visible
+    const visible = blocks.join("\n").replace(/\]\([^)]*\)/g, "]");
+    expect(visible).not.toMatch(/\btracks?\b/i);
+  });
+
   it("tags the manual role and marks its failures as warnings", () => {
     const { severe, blocks } = render({
       role: "manual",
@@ -274,6 +330,38 @@ describe("renderMessage", () => {
     expect(blocks[0]).toBe(
       "⚠️ [MAINNET][manual] 1 account cannot be liquidated",
     );
+  });
+
+  describe("run failure", () => {
+    function renderFailure(message: string): Rendered {
+      const { severe, md: rendered } = renderRunFailure(SDK, CONFIG, {
+        message,
+      });
+      const source = md.build(rendered);
+      return {
+        severe,
+        source,
+        blocks: source.replace(/\\(.)/g, "$1").split("\n\n"),
+      };
+    }
+
+    it("is one severe line with the usual footer", () => {
+      const { severe, blocks } = renderFailure("Timed out after 1h");
+      const routine = render({ role: "service", findings: [] });
+      expect(severe).toBe(true);
+      expect(blocks).toEqual([
+        "❌ [MAINNET] Run failed: Timed out after 1h",
+        routine.blocks.at(-1),
+      ]);
+    });
+
+    it("cuts a long reason to the message budget", () => {
+      const reason = `Failed to scan credit accounts: ${"x".repeat(300)}`;
+      const { blocks } = renderFailure(reason);
+      expect(blocks[0]).toBe(
+        `❌ [MAINNET] Run failed: ${reason.slice(0, MAX_REASON_LENGTH - 1)}…`,
+      );
+    });
   });
 
   describe("fifty failed accounts", () => {

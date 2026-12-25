@@ -1,24 +1,32 @@
 import type {
   ExecutionReport,
+  LiquidationFailure,
   MarketCheckResult,
-  OptimisticError,
   OptimisticResult,
+  OptimisticResultBase,
   TrackReport,
   TypedSDKState,
 } from "@gearbox-protocol/liquidator-v2-config";
 import type { CreditAccountData } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 
-export const SKIPPED: OptimisticError = {
+export const SKIPPED: LiquidationFailure = {
   code: "skipped",
   reason: "zero-optimal-amount",
-  message: "optimal liquidation amount is zero",
+  message: "Partial liquidation preview: optimal liquidation amount is zero",
 };
 
-export const REVERTED: OptimisticError = {
+export const REVERTED: LiquidationFailure = {
   code: "reverted",
-  step: "simulate",
-  reverts: [{ revert: "SafeTransferFailed" }],
+  message:
+    "Simulating liquidation: liquidateCreditAccount reverted: SafeTransferFailed",
+  reverts: [
+    {
+      label: "Gearbox::CreditFacadeV3",
+      functionName: "liquidateCreditAccount",
+      revert: "SafeTransferFailed",
+    },
+  ],
 };
 
 /**
@@ -98,14 +106,16 @@ export function trackReport(
 }
 
 /**
- * Result of a full liquidation of the account on the track. Succeeded unless `error` is given.
- * Balances before are the account's balances in the fixture state
+ * Result of a full liquidation of the account on the track. Succeeded unless `failure` is given.
+ * Balances before are the account's balances in the fixture state; what was measured after
+ * the liquidation is absent unless `fields` sets it
  */
 export function optimisticResult(
   ca: CreditAccountData,
   trackId: string,
-  error?: OptimisticError,
-): OptimisticResult {
+  failure?: LiquidationFailure,
+  fields: Partial<OptimisticResultBase<bigint>> = {},
+): OptimisticResult<bigint> {
   return {
     strategy: "full",
     trackId,
@@ -113,15 +123,12 @@ export function optimisticResult(
     borrower: ca.owner,
     account: ca.creditAccount,
     gasUsed: 0n,
-    liquidatorPremium: 0n,
-    gasCost: 0n,
     balancesBefore: Object.fromEntries(
       ca.tokens.map(t => [t.token, t.balance]),
     ),
-    balancesAfter: {},
     hfBefore: ca.healthFactor,
-    hfAfter: 0n,
-    error,
+    failure,
+    ...fields,
   };
 }
 
@@ -137,7 +144,7 @@ export function marketCheck(
       account,
       marketBlocked: false,
       summary: "check failed: boom",
-      error: "boom",
+      failure: { message: "boom" },
     };
   }
   return {

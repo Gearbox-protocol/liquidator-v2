@@ -1,7 +1,9 @@
 import "./docker";
 
 import { setTimeout } from "node:timers/promises";
+import { inspect } from "node:util";
 
+import { serializeError } from "@gearbox-protocol/cli-utils";
 import { secretsManagerProxy, Zommand } from "@gearbox-protocol/cli-utils/node";
 import { customAlphabet } from "nanoid";
 import { Config } from "./config";
@@ -52,7 +54,18 @@ const program = new Zommand("optimist", {
 console.log(`optimist v${version} (${tag})`);
 
 program.parseAsync().catch(async e => {
-  console.error(e);
+  logFatal(e);
   await setTimeout(10000);
   process.exit(1);
 });
+
+/**
+ * The logger needs the config: a failure before it is parsed goes to the console
+ */
+function logFatal(e: unknown): void {
+  try {
+    DI.create(DI.Logger, "App").fatal(e);
+  } catch {
+    console.error(inspect(serializeError(e), { depth: null }));
+  }
+}

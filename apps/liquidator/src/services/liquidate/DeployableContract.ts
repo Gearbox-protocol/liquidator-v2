@@ -1,11 +1,13 @@
 import {
   DeployableContract as BaseDeployableContract,
+  type DeployContractError,
   type INotificationService,
 } from "@gearbox-protocol/cli-utils";
-import type {
-  CommonSchema,
-  Config,
-  LiqduiatorConfig,
+import {
+  type CommonSchema,
+  type Config,
+  formatFailureReason,
+  type LiqduiatorConfig,
 } from "@gearbox-protocol/liquidator-v2-config";
 import {
   Create2Deployer,
@@ -90,9 +92,8 @@ export abstract class DeployableContract<
     return this.#deployer;
   }
 
-  protected async onDeployFailed(): Promise<void> {
-    this.notifier.alert(
-      `[${this.config.network}] failed to deploy ${this.name}, see logs`,
-    );
+  protected async onDeployFailed(error: DeployContractError): Promise<void> {
+    const reason = formatFailureReason({ reason: error.message });
+    this.notifier.alert(`[${this.config.network}] ${reason}`);
   }
 }

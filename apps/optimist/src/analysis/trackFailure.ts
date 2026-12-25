@@ -8,6 +8,8 @@ import { expectedAccounts } from "./expectedAccounts";
 
 /**
  * Returns why the track did not run to the end, or `undefined` when it did.
+ * The reason comes first, the exit code of the liquidator follows in brackets, e.g.
+ * `Failed to scan credit accounts: RPC request timed out (liquidator exited with code 1)`.
  * Accounts a failed track has no result for were never judged by it
  */
 export function trackFailure(
@@ -33,23 +35,24 @@ function failureReason(
 ): string | undefined {
   if (track.anvil) {
     const oom = track.anvil.oomKilled ? ", out of memory" : "";
-    return `anvil exited with code ${track.anvil.exitCode}${oom}`;
+    return `Anvil exited with code ${track.anvil.exitCode}${oom}`;
   }
-  if (track.liquidator && track.liquidator.exitCode !== 0) {
-    return `liquidator exited with code ${track.liquidator.exitCode}`;
+  const message = track.failure?.message ?? track.liquidatorFailure?.message;
+  const exitCode = track.liquidator?.exitCode;
+  if (exitCode) {
+    return message
+      ? `${message} (liquidator exited with code ${exitCode})`
+      : `Liquidator exited with code ${exitCode}`;
   }
-  if (track.error) {
-    return track.error;
-  }
-  if (track.liquidatorError) {
-    return `liquidator failed: ${track.liquidatorError}`;
+  if (message) {
+    return message;
   }
   if (!track.finished) {
-    return "liquidator did not finish";
+    return "Liquidator did not finish";
   }
   const expected = expectedAccounts(report).length;
   if (!track.queued?.length && !track.notApplicable?.length && expected > 0) {
-    return `scanned no accounts, expected ${expected}`;
+    return `Liquidator scanned no accounts, expected ${expected}`;
   }
   return undefined;
 }

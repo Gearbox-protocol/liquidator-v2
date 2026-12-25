@@ -6,37 +6,39 @@ import type {
 import type {
   CreditAccountData,
   OnchainSDK,
+  PriceUpdate,
 } from "@gearbox-protocol/sdk/onchain";
 import type { Address } from "viem";
 import { DI } from "../../di.js";
-import { LiquidationSkippedError } from "../../errors/index.js";
+import {
+  ContractPreviewError,
+  FetchPriceUpdatesError,
+  LiquidationSkippedError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
-import AccountHelper from "./AccountHelper.js";
+import AbstractLiquidationStrategy from "./AbstractLiquidationStrategy.js";
 import { type LoweredLTs, OptimisticLTs } from "./OptimisticLTs.js";
 import {
   humanizeOptimalLiquidation,
   type IPartialLiquidatorContract,
   PartialContracts,
+  type RawPartialLiquidationPreview,
 } from "./partial/index.js";
 import type {
-  ILiquidationStrategy,
+  ISetupSnapshot,
   LiquidationRequest,
   LiquidatorContractsHealth,
-  MakeLiquidatableResult,
 } from "./types.js";
 
 /**
  * Shared logic for partial and deleverage strategies, generic over the kind so
  * that `makeLiquidatable` and `preview` stay aligned. Concrete leaves provide
- * `kind`, `name` and `makeLiquidatable`.
+ * `kind`, `name` and `makeLiquidatableUnsafe`.
  */
 export default abstract class LiquidationStrategyPartialBase<
-    K extends "partial" | "deleverage",
-  >
-  extends AccountHelper
-  implements ILiquidationStrategy<K>
-{
+  K extends "partial" | "deleverage",
+> extends AbstractLiquidationStrategy<K> {
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
 
@@ -49,9 +51,7 @@ export default abstract class LiquidationStrategyPartialBase<
   @Logger("PartialStrategy")
   logger!: ILogger;
 
-  public abstract readonly kind: K;
-
-  public abstract get name(): string;
+  protected readonly title = "Partial liquidation";
 
   public get premiumReceiver(): Address {
     return this.client.address;
@@ -76,16 +76,13 @@ export default abstract class LiquidationStrategyPartialBase<
     return true;
   }
 
-  public abstract makeLiquidatable(
-    ca: CreditAccountData,
-  ): Promise<MakeLiquidatableResult<K>>;
-
   /**
    * Lowers liquidation thresholds (and snapshots) to make the account partially
    * liquidatable. Shared core used by both partial and deleverage.
    */
   protected async makePartialLiquidatable(
     ca: CreditAccountData,
+    snapshot: ISetupSnapshot,
   ): Promise<LoweredLTs> {
     if (!this.#liquidatorForCA(ca)) {
       throw new LiquidationSkippedError(
@@ -93,10 +90,10 @@ export default abstract class LiquidationStrategyPartialBase<
         "account's credit manager is not registered in partial liquidator",
       );
     }
-    return this.#lts.lower(ca, this.optimisticHF(ca));
+    return this.#lts.lower(ca, this.optimisticHF(ca), snapshot);
   }
 
-  public async preview(
+  protected async previewUnsafe(
     ca: CreditAccountData,
   ): Promise<PartialStrategyPreview<bigint>> {
     this.#lts.apply(ca);
@@ -111,10 +108,15 @@ export default abstract class LiquidationStrategyPartialBase<
     ca: CreditAccountData,
   ): Promise<PartialStrategyPreview<bigint>> {
     const cm = this.sdk.marketRegister.findCreditManager(ca.creditManager);
-    const priceUpdates = await this.sdk.accounts.getOnDemandPriceUpdates(
-      ca,
-      this.ignoreReservePrices(ca),
-    );
+    let priceUpdates: PriceUpdate[];
+    try {
+      priceUpdates = await this.sdk.accounts.getOnDemandPriceUpdates(
+        ca,
+        this.ignoreReservePrices(ca),
+      );
+    } catch (e) {
+      throw new FetchPriceUpdatesError(e);
+    }
     const liquidatorContract = this.#liquidatorForCA(ca);
     if (!liquidatorContract) {
       throw new Error(
@@ -133,39 +135,15 @@ export default abstract class LiquidationStrategyPartialBase<
       );
     }
 
+    let preview: RawPartialLiquidationPreview;
     try {
-      const preview = await liquidatorContract.previewPartialLiquidation(
+      preview = await liquidatorContract.previewPartialLiquidation(
         ca,
         cm,
         optimalLiquidation,
         priceUpdates,
       );
-      if (preview.profit < 0n) {
-        if (optimalLiquidation.isOptimalRepayable) {
-          throw new Error("optimal liquidation is not profitable or errored");
-        } else {
-          throw new LiquidationSkippedError(
-            "borrowing-limits",
-            "cannot liquidate while remaining within borrowing limits",
-          );
-        }
-      }
-      return {
-        assetOut: optimalLiquidation.tokenOut,
-        amountOut: optimalLiquidation.optimalAmount,
-        flashLoanAmount: optimalLiquidation.flashLoanAmount,
-        priceUpdates,
-        calls: preview.calls.map(c => ({
-          callData: c.callData,
-          target: c.target,
-        })),
-        previewedProfit: preview.profit,
-        skipOnFailure: !optimalLiquidation.isOptimalRepayable,
-      };
     } catch (e) {
-      if (e instanceof LiquidationSkippedError) {
-        throw e;
-      }
       if (!optimalLiquidation.isOptimalRepayable) {
         throw new LiquidationSkippedError(
           "not-optimally-repayable",
@@ -173,11 +151,32 @@ export default abstract class LiquidationStrategyPartialBase<
           { cause: e },
         );
       }
-      throw e;
+      throw new ContractPreviewError(liquidatorContract.name, e);
     }
+    if (preview.profit < 0n) {
+      if (optimalLiquidation.isOptimalRepayable) {
+        throw new Error("optimal liquidation is not profitable or errored");
+      }
+      throw new LiquidationSkippedError(
+        "borrowing-limits",
+        "cannot liquidate while remaining within borrowing limits",
+      );
+    }
+    return {
+      assetOut: optimalLiquidation.tokenOut,
+      amountOut: optimalLiquidation.optimalAmount,
+      flashLoanAmount: optimalLiquidation.flashLoanAmount,
+      priceUpdates,
+      calls: preview.calls.map(c => ({
+        callData: c.callData,
+        target: c.target,
+      })),
+      previewedProfit: preview.profit,
+      skipOnFailure: !optimalLiquidation.isOptimalRepayable,
+    };
   }
 
-  public async simulate(
+  protected async simulateUnsafe(
     account: CreditAccountData,
     preview: PartialStrategyPreview<bigint>,
   ): Promise<LiquidationRequest> {

@@ -9,7 +9,7 @@ import {
   type OnchainSDK,
   WAD,
 } from "@gearbox-protocol/sdk/onchain";
-import { type Address, BaseError } from "viem";
+import type { Address } from "viem";
 import { DI } from "../../di.js";
 import {
   errorAbis,
@@ -18,19 +18,12 @@ import {
 } from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
-import AccountHelper from "./AccountHelper.js";
-import type {
-  ILiquidationStrategy,
-  LiquidationRequest,
-  MakeLiquidatableResult,
-} from "./types.js";
+import AbstractLiquidationStrategy from "./AbstractLiquidationStrategy.js";
+import type { LiquidationRequest } from "./types.js";
 
 export default abstract class LiquidationStrategyFullBase<
-    K extends "full" | "loss-policy",
-  >
-  extends AccountHelper
-  implements ILiquidationStrategy<K>
-{
+  K extends "full" | "loss-policy",
+> extends AbstractLiquidationStrategy<K> {
   @DI.Inject(DI.SDK)
   sdk!: OnchainSDK;
 
@@ -45,7 +38,7 @@ export default abstract class LiquidationStrategyFullBase<
 
   public readonly name: string;
 
-  public abstract readonly kind: K;
+  protected readonly title = "Full liquidation";
 
   protected abstract readonly applyLossPolicy: boolean;
 
@@ -82,48 +75,33 @@ export default abstract class LiquidationStrategyFullBase<
     return this.client.address;
   }
 
-  public abstract isApplicable(
-    ca: CreditAccountData,
-    optimistic: boolean,
-  ): boolean;
-
-  public abstract makeLiquidatable(
-    ca: CreditAccountData,
-  ): Promise<MakeLiquidatableResult<K>>;
-
-  public async preview(
+  protected async previewUnsafe(
     ca: CreditAccountData,
   ): Promise<FullStrategyPreview<bigint>> {
-    try {
-      const ignoreReservePrices = !this.config.updateReservePrices;
-      const cm = this.sdk.marketRegister.findCreditManager(ca.creditManager);
-      const debtOnly =
-        this.config.debtPolicy === "debt-only" ||
-        (this.config.debtPolicy === "debt-expired" && cm.isExpired);
-      const { tx, routerCloseResult, calls } =
-        await this.sdk.liquidations.fullyLiquidate({
-          account: ca,
-          to: this.premiumReceiver,
-          slippage: BigInt(this.config.slippage),
-          keepAssets: this.config.keepAssets,
-          ignoreReservePrices,
-          applyLossPolicy: this.applyLossPolicy,
-          debtOnly,
-        });
-      return {
-        routerAmount: routerCloseResult.underlyingBalance,
-        minAmount: routerCloseResult.minAmount,
-        calls,
-        rawTx: tx,
-      };
-    } catch (e) {
-      throw new BaseError("cant preview full liquidation", {
-        cause: e as Error,
+    const ignoreReservePrices = !this.config.updateReservePrices;
+    const cm = this.sdk.marketRegister.findCreditManager(ca.creditManager);
+    const debtOnly =
+      this.config.debtPolicy === "debt-only" ||
+      (this.config.debtPolicy === "debt-expired" && cm.isExpired);
+    const { tx, routerCloseResult, calls } =
+      await this.sdk.liquidations.fullyLiquidate({
+        account: ca,
+        to: this.premiumReceiver,
+        slippage: BigInt(this.config.slippage),
+        keepAssets: this.config.keepAssets,
+        ignoreReservePrices,
+        applyLossPolicy: this.applyLossPolicy,
+        debtOnly,
       });
-    }
+    return {
+      routerAmount: routerCloseResult.underlyingBalance,
+      minAmount: routerCloseResult.minAmount,
+      calls,
+      rawTx: tx,
+    };
   }
 
-  public async simulate(
+  protected async simulateUnsafe(
     account: CreditAccountData,
     preview: FullStrategyPreview,
   ): Promise<LiquidationRequest> {
@@ -141,14 +119,14 @@ export default abstract class LiquidationStrategyFullBase<
       if (this.config.optimistic) {
         if (
           account.healthFactor > WAD &&
-          isRevertedWith(e as Error, "0x234b893b") // CreditAccountNotLiquidatableException())
+          isRevertedWith(e, "0x234b893b") // CreditAccountNotLiquidatableException())
         ) {
           throw new LiquidationSkippedError(
             "not-liquidatable",
             "credit account is not liquidatable",
             { cause: e },
           );
-        } else if (isRevertedWith(e as Error, "0x6b8c2b8c")) {
+        } else if (isRevertedWith(e, "0x6b8c2b8c")) {
           // CreditAccountNotLiquidatableWithLossException()
           throw new LiquidationSkippedError(
             "not-liquidatable-with-loss",

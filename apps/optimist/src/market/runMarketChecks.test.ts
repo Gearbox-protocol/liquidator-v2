@@ -37,15 +37,15 @@ function verdict(
 function failedVerdict(
   check: string,
   acc: Address,
-  error: string,
+  message: string,
 ): MarketCheckResult {
   return {
     check,
     title: check,
     account: acc,
     marketBlocked: false,
-    summary: `check failed: ${error}`,
-    error,
+    summary: `check failed: ${message}`,
+    failure: { message },
   };
 }
 

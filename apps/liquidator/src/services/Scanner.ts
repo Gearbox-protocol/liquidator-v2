@@ -14,6 +14,7 @@ import {
 } from "@gearbox-protocol/sdk/onchain";
 import type { Block } from "viem";
 import { DI } from "../di.js";
+import { ScanAccountsError } from "../errors/index.js";
 import { type ILogger, Logger } from "../log/index.js";
 import type Client from "./Client.js";
 import type { CreditAccountWhitelist } from "./CreditAccountWhitelist.js";
@@ -162,6 +163,32 @@ export class Scanner {
   async #updateAccounts(blockNumber?: bigint): Promise<void> {
     const start = Date.now();
     const blockS = blockNumber ? ` in ${blockNumber}` : "";
+    let accounts: CreditAccountData[];
+    try {
+      accounts = await this.#scanAccounts(blockNumber);
+    } catch (e) {
+      throw new ScanAccountsError(e);
+    }
+
+    const time = Math.round((Date.now() - start) / 1000);
+    const verb =
+      this.config.liquidationMode === "deleverage" ? "deleverage" : "liquidate";
+    this.log.debug(
+      `${accounts.length} accounts to ${verb}${blockS}, time: ${time}s`,
+    );
+    this.#liquidatableAccounts = accounts.length;
+
+    if (this.config.optimistic) {
+      await this.liquidatorService.liquidateOptimistic(accounts);
+    } else {
+      await this.liquidatorService.liquidate(accounts);
+    }
+  }
+
+  /**
+   * Credit accounts to liquidate, without hard-whitelisted ones
+   */
+  async #scanAccounts(blockNumber?: bigint): Promise<CreditAccountData[]> {
     let accounts: CreditAccountData[] = [];
     if (this.config.debugAccount) {
       const acc = await this.sdk.accounts.getCreditAccountData(
@@ -211,20 +238,7 @@ export class Scanner {
         blockNumber,
       );
     }
-
-    const time = Math.round((Date.now() - start) / 1000);
-    const verb =
-      this.config.liquidationMode === "deleverage" ? "deleverage" : "liquidate";
-    this.log.debug(
-      `${accounts.length} accounts to ${verb}${blockS}, time: ${time}s`,
-    );
-    this.#liquidatableAccounts = accounts.length;
-
-    if (this.config.optimistic) {
-      await this.liquidatorService.liquidateOptimistic(accounts);
-    } else {
-      await this.liquidatorService.liquidate(accounts);
-    }
+    return accounts;
   }
 
   async #getAllCreditAccounts(

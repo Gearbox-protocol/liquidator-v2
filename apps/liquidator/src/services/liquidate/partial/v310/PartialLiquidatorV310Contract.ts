@@ -23,7 +23,8 @@ import {
   isAddressEqual,
   parseAbi,
 } from "viem";
-import { errorAbis } from "../../../../errors/index.js";
+import { ConfigureRouterError, errorAbis } from "../../../../errors/index.js";
+import type { RegistrationFailure } from "../../../notifier/index.js";
 import type { ContractArtifact } from "../../DeployableContract.js";
 import type { LiquidationRequest } from "../../types.js";
 import { AbstractPartialLiquidatorContract } from "../AbstractPartialLiquidatorContract.js";
@@ -71,24 +72,29 @@ export default abstract class PartialLiquidatorV310Contract<
 
   /**
    * Registers router, partial liquidation bot and credit manager addresses in liquidator contract if necessary
+   * @throws {ConfigureRouterError}
    */
-  protected override async configure(): Promise<Address[]> {
+  protected override async configure(): Promise<RegistrationFailure[]> {
     // call this only once at startup
     // in theory, sdk router can change during runtime
     // but it's very rare thing and it'll be breaking anyway, most likely
     if (!this.#setupComplete) {
-      const currentRouter = await this.client.pub.readContract({
-        abi: parseAbi(["function router() view returns (address)"]),
-        address: this.address,
-        functionName: "router",
-      });
-      const router = this.router;
+      try {
+        const currentRouter = await this.client.pub.readContract({
+          abi: parseAbi(["function router() view returns (address)"]),
+          address: this.address,
+          functionName: "router",
+        });
+        const router = this.router;
 
-      if (!isAddressEqual(currentRouter, router)) {
-        this.logger.warn(
-          `need to update router from ${currentRouter} to ${router}`,
-        );
-        await this.configureRouterAddress(router);
+        if (!isAddressEqual(currentRouter, router)) {
+          this.logger.warn(
+            `need to update router from ${currentRouter} to ${router}`,
+          );
+          await this.configureRouterAddress(router);
+        }
+      } catch (e) {
+        throw new ConfigureRouterError(this.name, e);
       }
       this.#setupComplete = true;
     }

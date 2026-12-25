@@ -13,11 +13,15 @@ import {
   type OnchainSDK,
   TypedObjectUtils,
 } from "@gearbox-protocol/sdk/onchain";
-import type { Address, Hex } from "viem";
+import type { Address } from "viem";
 import { DI } from "../../di.js";
-import { LiquidationSkippedError } from "../../errors/index.js";
+import {
+  LiquidationSkippedError,
+  LowerThresholdsError,
+} from "../../errors/index.js";
 import { type ILogger, Logger } from "../../log/index.js";
 import type Client from "../Client.js";
+import type { ISetupSnapshot } from "./types.js";
 
 /**
  * Result of {@link OptimisticLTs.lower}
@@ -27,7 +31,6 @@ export interface LoweredLTs {
    * Re-read after lowering LTs
    */
   account: CreditAccountData;
-  snapshotId: Hex;
   setup: PartialStrategySetup<bigint>;
 }
 
@@ -61,12 +64,16 @@ export class OptimisticLTs {
   /**
    * Snapshots and lowers LTs so that account's health factor becomes `hf`
    */
-  public async lower(ca: CreditAccountData, hf: bigint): Promise<LoweredLTs> {
+  public async lower(
+    ca: CreditAccountData,
+    hf: bigint,
+    snapshot: ISetupSnapshot,
+  ): Promise<LoweredLTs> {
     if (!this.config.optimistic) {
       throw new Error("makeLiquidatable only works in optimistic mode");
     }
     this.#assertReserveFeeds(ca);
-    const snapshotId = await this.client.anvil.snapshot();
+    await snapshot.take();
     const { account, oldLTs, newLTs } = await lowerHealthFactor(
       this.client.anvil,
       this.sdk,
@@ -80,12 +87,11 @@ export class OptimisticLTs {
           { cause: e },
         );
       }
-      throw e;
+      throw new LowerThresholdsError(e);
     });
     this.#pending.upsert(ca.creditAccount, { oldLTs, newLTs });
     return {
       account,
-      snapshotId,
       setup: {
         hfNew: account.healthFactor,
         ltChanges: Object.fromEntries(

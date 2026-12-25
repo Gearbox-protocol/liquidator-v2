@@ -15,7 +15,7 @@ import type { Logger as ILogger } from "pino";
 
 import type { Config, LiquidatorConfig } from "../config";
 import DI from "../di";
-import { Logger } from "../logger";
+import { Logger } from "../log/logger";
 import {
   CONTAINER_OUTPUT_DIR,
   EXECUTION_ID_LABEL,

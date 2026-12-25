@@ -15,14 +15,14 @@ export function getSummary(report: ExecutionReport): IOptimistExecutionSummary {
     executionId: report.id,
     network: report.sdkState.network,
   };
-  if (report.error) {
+  if (report.failure) {
     return {
       ...base,
       status: "alert",
       discovered: 0,
       failed: 0,
       unverified: 0,
-      error: report.error,
+      error: report.failure.message,
     };
   }
 

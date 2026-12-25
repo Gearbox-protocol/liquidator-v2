@@ -20,7 +20,7 @@ import { ExecutionAnalyzer } from "../src/analysis";
 import { Config } from "../src/config";
 import DI from "../src/di";
 import { Notifier } from "../src/notifier";
-import { renderMessage } from "../src/notifier/renderMessage";
+import { renderMessage, renderRunFailure } from "../src/notifier/renderMessage";
 import {
   debtAccounts,
   executionReport,
@@ -131,6 +131,25 @@ async function runScenario(
   DI.set(DI.SDK, sdk);
 
   const report = executionReport(state, fields);
+  const notifier = config.notifications
+    ? new Notifier(config.notifications)
+    : undefined;
+  // as in optimist, a failed run has no findings
+  if (report.failure) {
+    const { severe, md: message } = renderRunFailure(
+      sdk,
+      config,
+      report.failure,
+    );
+    const source = md.build(message);
+    console.log(
+      `\n=== ${scenario.id} / run failure: severe: ${severe}, ${source.length} characters`,
+    );
+    console.log(source);
+    await notifier?.notifyRunFailure(report.failure);
+    return;
+  }
+
   const analyzer = new ExecutionAnalyzer();
   report.findings = reportRoles(report).map((role, i) => {
     const findings = analyzer.checkRole(report, role);
@@ -140,9 +159,6 @@ async function runScenario(
     };
   });
 
-  const notifier = config.notifications
-    ? new Notifier(config.notifications)
-    : undefined;
   const roles = scenario.roles ?? DEFAULT_ROLES;
   for (const roleFindings of report.findings) {
     if (!roles.includes(roleFindings.role)) {

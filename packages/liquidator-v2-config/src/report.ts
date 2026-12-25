@@ -4,7 +4,7 @@ import type { AccountsPlugin } from "@gearbox-protocol/sdk/plugins/accounts";
 import type { Address } from "viem";
 
 import type { RoleFindings } from "./findings.js";
-import type { OptimisticResult } from "./optimist.js";
+import type { Failure, OptimisticResult } from "./optimist.js";
 
 export type TypedSDKState = GearboxState<{
   readonly accounts: AccountsPlugin;
@@ -47,10 +47,11 @@ export interface TrackReport {
   emergency: boolean;
   role: TrackRole;
   /**
-   * Error thrown by optimist while running the track or reading its results:
-   * image pull, anvil start, fork setup, track file missing or not parseable
+   * What failed in optimist while running the track or reading its results:
+   * container start, fork readiness, fork setup, results file missing or not parseable,
+   * e.g. `Timed out waiting for confirmation of zeroing collateral LTs`
    */
-  error?: string;
+  failure?: Failure;
   /**
    * Accounts the liquidator set out to attempt, from the start record of the track file.
    * Absent when the liquidator died before it wrote the start record
@@ -62,14 +63,14 @@ export interface TrackReport {
    */
   notApplicable?: Address[];
   /**
-   * The track file ends with an end record that has no error:
+   * The track file ends with an end record that has no failure:
    * the liquidator attempted every queued account
    */
   finished: boolean;
   /**
-   * Error from the end record of the track file: what terminated the liquidator
+   * Failure from the end record of the track file: what terminated the liquidator
    */
-  liquidatorError?: string;
+  liquidatorFailure?: Failure;
   /**
    * Set when anvil exited on its own, before optimist stopped it.
    * Nothing the track reported after `finishedAt` can be trusted
@@ -105,9 +106,9 @@ export interface MarketCheckResult {
   summary: string;
   /**
    * Set when the check threw for this account. `marketBlocked` is then `false` and carries
-   * no information, `title` is the check id and `summary` is `check failed: <error>`
+   * no information, `title` is the check id and `summary` is `check failed: <message>`
    */
-  error?: string;
+  failure?: Failure;
 }
 
 export interface ExecutionReport {
@@ -118,9 +119,9 @@ export interface ExecutionReport {
   start: Date;
   end: Date;
   /**
-   * Top-level error in optimistic runner execution (e.g. terminated early)
+   * What failed in the optimistic runner as a whole (e.g. terminated early)
    */
-  error?: string;
+  failure?: Failure;
   /**
    * Executed tracks
    */
@@ -138,7 +139,7 @@ export interface ExecutionReport {
    * Set when the whitelist could not be loaded, e.g. `Request failed with status code 503`.
    * `whitelist` is then empty, and that says nothing about which accounts are whitelisted
    */
-  whitelistError?: string;
+  whitelistFailure?: Failure;
   /**
    * Market check results for the accounts that were checked, passing ones included.
    * Empty when the network has no market checks
